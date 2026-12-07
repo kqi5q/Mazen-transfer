@@ -1,0 +1,96 @@
+name: Build MAZEN ST iOS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+
+    defaults:
+      run:
+        working-directory: source/GarlicTransfer-main/ios
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Extract source
+        working-directory: .
+        run: unzip -q MAZEN-ST-Source.zip -d source
+
+      - name: Select Xcode
+        run: |
+          candidate="$(find /Applications -maxdepth 1 -type d -name 'Xcode_26*.app' | sort -V | tail -n 1)"
+          if [ -n "$candidate" ]; then
+            sudo xcode-select -s "$candidate/Contents/Developer"
+          fi
+          xcodebuild -version
+
+      - name: Swift core tests
+        run: swift test
+
+      - name: Bundle PS5 helper
+        run: |
+          set -euo pipefail
+          root="https://raw.githubusercontent.com/earthonion/GarlicTransfer/dad7aa1d01efaa408ffa85910e44985a1c5a0b11/poc/local_worker"
+          mkdir -p App/Resources
+          curl -fL --retry 2 "$root/garlic-local-worker.elf" -o App/Resources/garlic-local-worker.elf
+          echo "69d553d2c24a9152bfed9e7dcdb843c85ff63748043f7f60aaf5b41e08740f4d  App/Resources/garlic-local-worker.elf" | shasum -a 256 -c -
+          curl -fL "$root/LICENSE" -o App/Resources/garlic-local-worker-LICENSE.txt
+          curl -fL "$root/UPSTREAM.md" -o App/Resources/garlic-local-worker-source.txt
+
+      - name: Bundle game covers
+        run: |
+          root="https://raw.githubusercontent.com/sharpemu/sharpemu-site/11a5671ee8fff5d3ab2b509796528f6c1bcfd393"
+          mkdir -p App/Resources
+          if curl -fL --retry 2 "$root/src/data/games.json" -o /tmp/games.json &&
+             curl -fL "$root/LICENSE" -o App/Resources/GameCoverIndex-LICENSE.txt &&
+             python3 Scripts/GenerateGameCoverIndex.py /tmp/games.json App/Resources/PS5CoverURLs.json; then
+            echo "Game covers ready"
+          else
+            printf '{}\n' > App/Resources/PS5CoverURLs.json
+          fi
+
+      - name: Bundle licenses
+        run: |
+          cp LICENSE App/Resources/GarlicTransfer-LICENSE.txt
+          cp THIRD_PARTY_NOTICES.md App/Resources/GarlicTransfer-THIRD-PARTY.txt
+          printf 'Corresponding source: https://github.com/%s/tree/%s\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA" > App/Resources/GarlicTransfer-source.txt
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          swift Scripts/GenerateAppIcon.swift
+          xcodegen generate
+
+      - name: Build MAZEN ST
+        run: |
+          xcodebuild \
+            -project GarlicTransferIOS.xcodeproj \
+            -scheme GarlicTransferIOS \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY='' \
+            ARCHS=arm64 build
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/GarlicTransferIOS.app Payload/
+          zip -qry MAZEN-ST.ipa Payload
+          unzip -t MAZEN-ST.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: MAZEN-ST
+          path: source/GarlicTransfer-main/ios/MAZEN-ST.ipa
+          if-no-files-found: error
