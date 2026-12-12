@@ -2,6 +2,8 @@ name: Build MAZEN ST iOS
 
 on:
   workflow_dispatch:
+  push:
+    branches: [update/garlictransfer-ios]
 
 permissions:
   contents: read
@@ -20,7 +22,9 @@ jobs:
 
       - name: Extract source
         working-directory: .
-        run: unzip -q MAZEN-ST-Source.zip -d source
+        run: |
+          unzip -q MAZEN-ST-Source.zip -d source
+          patch --batch --forward -d source/GarlicTransfer-main/ios -p1 < patches/ios-save-picker.patch
 
       - name: Select Xcode
         run: |
