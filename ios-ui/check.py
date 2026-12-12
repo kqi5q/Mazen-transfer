@@ -1,9 +1,7 @@
 """Validate the presentation-only change against the pinned MAZEN-ST source."""
-import difflib
 from pathlib import Path
 import re
 import subprocess
-import sys
 import tempfile
 import zipfile
 
@@ -41,10 +39,6 @@ with tempfile.TemporaryDirectory(prefix="mazen-ui-") as temp:
         if not re.search(r"(?m)^\s*" + re.escape(f'"{key}"') + r"\s*=", original[AR]):
             expected[AR] += f'"{key}" = "{value}";\n'
     patch = ROOT / "ios-ui/mazen-ios-presentation.patch"
-    if sys.argv[1:] == ["--generate"]:
-        patch.write_text("".join("".join(difflib.unified_diff(
-            original[p].splitlines(keepends=True), expected[p].splitlines(keepends=True), "a/"+p, "b/"+p
-        )) for p in (APP, AR)), encoding="utf-8")
     for file,text in original.items():
         (target/file).parent.mkdir(parents=True, exist_ok=True)
         (target/file).write_bytes(text.encode("utf-8"))
