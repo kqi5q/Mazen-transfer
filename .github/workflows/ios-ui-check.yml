@@ -1,0 +1,18 @@
+name: MAZEN-ST UI source validation
+on:
+  push:
+    branches: [ios-ui-v0.4.26]
+    paths:
+      - 'ios-ui/**'
+      - '.github/workflows/ios-ui-check.yml'
+permissions:
+  contents: read
+jobs:
+  ui-source-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - run: python3 ios-ui/check.py

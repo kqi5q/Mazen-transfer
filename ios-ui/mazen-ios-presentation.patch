@@ -1,0 +1,24 @@
+--- a/ios/App/GarlicTransferApp.swift
++++ b/ios/App/GarlicTransferApp.swift
+@@ -1922,7 +1922,10 @@
+                     }
+                     if model.selectedConsole != nil {
+                         Button { model.pairConsole() } label: {
+-                            Label(LocalizedStringKey(model.pairing ? "Pairing…" : "Pair PS5"),systemImage:"link").frame(maxWidth:.infinity)
++                            Label(
++                                LocalizedStringKey(model.pairing ? "Pairing…" : (model.uploadConsolePaired ? "Re-Pair PS5" : "Pair PS5")),
++                                systemImage: model.uploadConsolePaired && !model.pairing ? "arrow.clockwise" : "link"
++                            ).frame(maxWidth: .infinity)
+                         }.buttonStyle(.bordered).disabled(model.busy || model.searching || !model.backendReady)
+                     }
+                     if !model.pairingStatus.isEmpty { Text(model.localized(privacyMode ? "Hidden in Privacy mode" : model.pairingStatus)).font(.caption).textSelection(.enabled) }
+--- a/ios/App/Resources/ar.lproj/Localizable.strings
++++ b/ios/App/Resources/ar.lproj/Localizable.strings
+@@ -133,3 +133,7 @@
+ "Target account not found on paired PS5." = "لم يتم العثور على الحساب المستهدف على جهاز PS5 المقترن.";
+ "Select one game and one target account per transfer." = "حدد لعبة واحدة وحسابًا مستهدفًا واحدًا لكل عملية نقل.";
+ "Upload approval differs from saved pairing. Pair the selected console again." = "موافقة الرفع لا تطابق الاقتران المحفوظ. أعد اقتران الجهاز.";
++"Re-Pair PS5" = "إعادة اقتران PS5";
++"Pairing…" = "جارٍ الاقتران…";
++"Cancel pairing" = "إلغاء الاقتران الجاري";
++"Pairing Status" = "حالة الاقتران";
