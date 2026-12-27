@@ -1,0 +1,126 @@
+From 65ea8d314524b510d1f22aeebd6558d3948fd9e7 Mon Sep 17 00:00:00 2001
+From: NotHGM <102256497+NotHGM@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 00:33:35 +0000
+Subject: [PATCH] NPC swap: a look together with a body code is saved
+ (save_verify_failed, Jason)
+
+
+diff --git a/engine/charlooks.py b/engine/charlooks.py
+index 9c7aae4..6155282 100644
+--- a/engine/charlooks.py
++++ b/engine/charlooks.py
+@@ -1695,6 +1695,23 @@ def body_shape(who, kits, pick):
+             + [x for i, x in rest if i >= at and i not in late])
+ 
+ 
++def look_shape(who, kits, preset, parts, pick):
++    """A look record's kits with a look's parts and a slider pick put in. 1.69.1 (ocean731 on Discord, verify_failed
++    'again: records'): the sliders go before the hair and beard (GROOM_FIRST), and the next write of a look puts its body
++    where the record's first body kit is, which is then a slider kit. With a look whose body came after its beard the same
++    edit written twice moved the body, and the read-back refused the save: about 1 in 20 of Jason's looks with a body
++    code. The order the second write gives is the one that stays, so that one is written; the kits are the same. A write
++    that was already stable is unchanged."""
++    new = body_shape(who, reskin(who, kits, preset, parts), pick)
++    if pick:
++        for _ in range(3):
++            again = body_shape(who, reskin(who, new, preset, parts), pick)
++            if again == new or sorted(again) != sorted(new):     # other kits, not another order: the read-back decides
++                break
++            new = again
++    return new
++
++
+ def shape_now(who, recs):
+     """{layer: kit} of the slider kits the character's first look record holds."""
+     for _slot, _span, kits in recs:
+@@ -3032,7 +3049,7 @@ def plan(t, who, choice):
+             pp = {**preset, **by[slot]} if slot in by else preset
+             new = body_shape(who, reskin(who, kits, pp, parts if slot in by else [g for g in parts if preset[g]]), pick)
+         else:
+-            new = body_shape(who, reskin(who, kits, preset, parts) if kind == 'preset' else kits, pick)
++            new = look_shape(who, kits, preset, parts, pick) if kind == 'preset' else body_shape(who, kits, pick)
+         if kind == 'preset' and preset.get('hashes'):  # 1.62.0 (anyhash-162): the custom hashes of these parts come out
+             new = hashes_out(who, new, preset, parts)
+         if new != kits:
+diff --git a/tests/test_lookshape_170.py b/tests/test_lookshape_170.py
+new file mode 100644
+index 0000000..4c615b5
+--- /dev/null
++++ b/tests/test_lookshape_170.py
+@@ -0,0 +1,76 @@
++# Save Garage - Copyright (C) 2026 NotHGM - GNU GPL v3 with the additional terms in NOTICE; see LICENSE.
++"""A look together with a body code (charlooks.look_shape, 1.69.1): the edit written twice changes nothing.
++
++ocean731 on Discord (1.69.0): "save_verify_failed, jason, preset (again: records)" on pasting a body code. body_shape puts
++the sliders before the hair and beard, reskin puts a look's body where the first body kit is: with a look whose body
++came after the beard the second write moved the body, and the read-back refused the save. 46 of Jason's 857 looks did on
++two real saves, and about a quarter on the plain record below."""
++import os
++import sys
++import unittest
++
++sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'engine'))
++sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
++import charlooks as L                 # noqa: E402
++import featurelib as fl               # noqa: E402
++import test_charlooks_157 as CL       # noqa: E402
++
++PICK = {s['id']: (s['opts'][-1][1] if i % 3 else '') for i, s in enumerate(L.SLIDERS)}
++
++
++def looks(who):
++    for p in L.PRESETS.values():
++        if p['who'] == who and not L.recipe_of(p) and not p.get('rawworn'):
++            yield p, [g for g in L.GROUPS if p.get(g)]
++
++
++class LookAndBodyCode(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.save = CL.save()
++        t = fl.Save(cls.save).text(L.LOOKS)
++        cls.kits = {w: L.records(t, w)[0][2] for w in ('lucia', 'jason')}
++
++    def test_the_second_write_changes_nothing(self):
++        for who, kits in self.kits.items():
++            for p, parts in looks(who):
++                new = L.look_shape(who, kits, p, parts, PICK)
++                self.assertEqual(L.look_shape(who, new, p, parts, PICK), new, p['id'])
++
++    def test_only_the_order_and_only_where_it_was_refused(self):
++        changed = 0
++        for who, kits in self.kits.items():
++            for p, parts in looks(who):
++                def once(x):
++                    return L.body_shape(who, L.reskin(who, x, p, parts), PICK)
++                old, new = once(kits), L.look_shape(who, kits, p, parts, PICK)
++                self.assertEqual(sorted(new), sorted(old), p['id'])          # the same kits
++                if once(old) == old:
++                    self.assertEqual(new, old, p['id'])                      # what was written before stays as it was
++                else:
++                    changed += 1
++        self.assertGreater(changed, 0)                                       # the record does show the fault
++
++    def test_without_sliders_a_look_is_as_before(self):
++        for who, kits in self.kits.items():
++            for p, parts in looks(who):
++                self.assertEqual(L.look_shape(who, kits, p, parts, None), L.reskin(who, kits, p, parts), p['id'])
++
++    def test_whole_save(self):
++        """Through apply(), read-back included, for a few looks that were refused."""
++        done = 0
++        for p, parts in looks('jason'):
++            old = L.body_shape('jason', L.reskin('jason', self.kits['jason'], p, parts), PICK)
++            if L.body_shape('jason', L.reskin('jason', old, p, parts), PICK) == old:
++                continue
++            out, log = L.apply(self.save, {'experimental': True, 'jason': {'preset': p['id'], 'parts': parts, 'shape': PICK}})
++            self.assertNotEqual(out, self.save)
++            self.assertEqual(log[0]['look'], p['id'])
++            done += 1
++            if done == 4:
++                break
++        self.assertEqual(done, 4)
++
++
++if __name__ == '__main__':
++    unittest.main()

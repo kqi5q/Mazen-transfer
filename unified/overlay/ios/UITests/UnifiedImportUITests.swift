@@ -61,15 +61,36 @@ final class UnifiedImportUITests:XCTestCase {
         let button=app.buttons["unified-import-file"]
         XCTAssertTrue(button.waitForExistence(timeout:20))
         button.tap()
+        let documents=XCUIApplication(bundleIdentifier:"com.apple.DocumentsApp")
         let predicate=NSPredicate(format:"label CONTAINS[c] %@", "ProviderFixture")
-        let host=app.descendants(matching:.any).matching(predicate).firstMatch
-        let file:XCUIElement
-        if host.waitForExistence(timeout:25) {file=host}
-        else {
-            let documents=XCUIApplication(bundleIdentifier:"com.apple.DocumentsApp")
-            file=documents.descendants(matching:.any).matching(predicate).firstMatch
+        func visible(_ predicate:NSPredicate)->XCUIElement? {
+            for host in [app,documents] {
+                let match=host.descendants(matching:.any).matching(predicate).firstMatch
+                if match.exists && match.isHittable {return match}
+            }
+            return nil
         }
-        XCTAssertTrue(file.waitForExistence(timeout:15),"Single-file document picker must expose the simulator fixture")
+        func tapLabel(_ label:String) -> Bool {
+            let p=NSPredicate(format:"label ==[c] %@",label)
+            if let element=visible(p) {element.tap();return true}
+            return false
+        }
+        // On iOS 26 the document provider may open Browse/Recents instead
+        // of honoring directoryURL. Navigate the actual Files UI, not a fake picker.
+        for _ in 0..<24 {
+            if visible(predicate) != nil {break}
+            if tapLabel("Imports") {continue}
+            if tapLabel("MAZEN-ST") {continue}
+            if tapLabel("On My iPhone") {continue}
+            // Tapping the selected Browse tab can return it to Locations.
+            if tapLabel("Browse") {continue}
+            if tapLabel("Locations") {continue}
+            Thread.sleep(forTimeInterval:0.5)
+        }
+        guard let file=visible(predicate) else {
+            XCTFail("Single-file document picker did not expose the fixture via Files > On My iPhone > MAZEN-ST > Imports")
+            return
+        }
         file.tap()
         dismissNoticeAndCheck("SARC0009")
     }
@@ -93,7 +114,9 @@ final class UnifiedImportUITests:XCTestCase {
             app.swipeUp()
         }
         XCTAssertTrue(count.waitForExistence(timeout:15),"Must navigate to existing native encryption queue")
-        XCTAssertTrue(count.label.contains("6"),"All six complete save roots queued, no network job submitted")
+        let six=NSPredicate(format:"value == %@", "6")
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:six,object:count)],timeout:15),.completed,
+                       "All six complete save roots queued, no network job submitted")
         let smart=app.tabBars.buttons.matching(NSPredicate(format:"label CONTAINS[c] %@ OR label CONTAINS %@", "My saves","تخزيناتي")).firstMatch
         XCTAssertTrue(smart.waitForExistence(timeout:10));smart.tap()
         let remove=app.buttons["smart-remove-EncryptFixture.zip"]

@@ -33,3 +33,15 @@ The physical iPhone correctly imported 33 files and three SARC slots, but its mo
 * Cross-save copy previews supported saved outfits and shareable parked vehicles into **empty compatible slots**, preserving source and other destination files; does not duplicate car cargo, unsupported items or overwrite existing vehicles. Original-vs-current and two-save semantic comparisons cover supported outfit, vehicle and money fields. Commit requires explicit confirmation, original and target hashes/revisions, and atomic destination replacement.
 * The merged application's background task permission now matches its actual bundle ID. iOS may grant continued processing to ongoing foreground-started downloads/uploads; the app displays the grant or limited fallback, preserves original transfer logs/checkpoints and remembers the last tab/queue operation. A terminated PS5 connection is never blindly replayed. The optional completion notifications are local and require the user's iOS permission, under Background Work.
 * No guarantee of continuous PS5 socket execution in LiveContainer or after force-quit; device restrictions can suspend work. Do not interpret successful local verification, queue setup or a transmitted image as an in-game success.
+
+## Preview 5 (0.5.4 / 118) — selective official upstream fixes
+Baseline is the user-approved Build 117: branch `approved-build117`, commit `d882a1f195863462b16e040fd72da11eccc5b830`. This experimental branch does not change that branch or `main`.
+
+Official Save Garage `v1.69.1` (tag commit `7bd60a4a7d355358bbd26c405b02e1c278445ad9`): deliberately retain pinned iOS fork and existing Smart Outfit/Smart Copy, apply narrow engine backports only:
+- `65ea8d314524b510d1f22aeebd6558d3948fd9e7`: stabilized body-code + look save verification on applicable Jason looks.
+- `3732a5844fb346879d0ed61961008e42f1b91fe1`: stable Niko recipe writing with previously applied custom hashes.
+- `5600767bc3abd390c30c8b88630725b73a689c56`: eye colour write routing, adapted to the existing fork's supported patch endpoint. Original tests and synthetic readback are included. These are selective bug-fix backports, not a wholesale 1.69.1 upgrade.
+
+Regression automation improvements: navigate the actual Files Browse path when iOS ignores initial directory; native queue counter exposes an explicit accessibility value. Preview 4 simulator's accessibility report had already shown six local inputs imported; the device build and native handoff smoke passed. No server jobs are submitted by these tests.
+
+Official GarlicTransfer `v0.4.32` (commit `18f345843e95688c9f0598ec6b068d06e5a23aea`): selectively backport the native, scoped provider snapshot for stable local ZIP/image reads and display-only credential masking. The existing archive/worker limits and parser/queue logic remain unchanged. The desktop Tauri port and new cloud/authorization/update/worker pathways are not merged. Existing native local picker improvements were already present. This is a targeted compatibility update, not a wholesale upstream version replacement.

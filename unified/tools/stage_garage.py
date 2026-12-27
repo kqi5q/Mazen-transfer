@@ -2,6 +2,9 @@ from pathlib import Path
 import sys,shutil,subprocess
 garage=Path(sys.argv[1]).resolve()
 base=Path(__file__).resolve().parents[1]
+for patch in sorted((base/'upstream').glob('save-garage-*.patch')):
+ subprocess.run(['git','apply','--check',str(patch)],cwd=garage,check=True)
+ subprocess.run(['git','apply',str(patch)],cwd=garage,check=True)
 subprocess.run(['git','apply','--check','ios_port/tools/smart-outfit.patch'],cwd=garage,check=True)
 subprocess.run(['git','apply','ios_port/tools/smart-outfit.patch'],cwd=garage,check=True)
 target=garage/'ios_port/src/garagemobile/upstream'

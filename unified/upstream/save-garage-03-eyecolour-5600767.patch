@@ -1,0 +1,67 @@
+diff --git a/engine/app.py b/engine/app.py
+index e6c47ba..b30b5c5 100644
+--- a/engine/app.py
++++ b/engine/app.py
+@@ -6227,6 +6227,10 @@ def patch_edits(body):
+         # 1.64.0 (noshow-164, GitHub #297): the save's platform, set here from the session; a noshow='xbox' piece stays
+         # refused on Xbox, let through (with force) on a non-Xbox target.
+         edits['npcDress'] = {**body['npcDress'], 'xbox': not is_ps5_session()}
++    if body.get('eyeColour'):                   # upstream 5600767 (#694): route existing experimental eye-colour edit
++        if not isinstance(body['eyeColour'], dict):
++            raise ValueError('eyeColour must be an object')
++        edits['eyeColour'] = body['eyeColour']  # no platform flag: eyecolour._norm rejects unknown keys
+     if body.get('nails'):                       # the nail salon: keep one manicure/pedicure, or take them off (nails.py, experimental)
+         if not isinstance(body['nails'], dict):
+             raise ValueError('nails must be an object')
+diff --git a/tests/test_eyecolour_patch_mazen.py b/tests/test_eyecolour_patch_mazen.py
+new file mode 100644
+index 0000000..edc90f4
+--- /dev/null
++++ b/tests/test_eyecolour_patch_mazen.py
+@@ -0,0 +1,46 @@
++# Save Garage - Copyright (C) 2026 NotHGM - GNU GPL v3 with the additional terms in NOTICE; see LICENSE.
++"""Backport upstream #694 (5600767) to iOS fork without npcWear dependency."""
++import pathlib
++import sys
++import unittest
++
++sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
++import synth  # noqa: F401
++ROOT = pathlib.Path(__file__).resolve().parents[1]
++sys.path[:0] = [str(ROOT / 'engine'), str(ROOT / 'vendor')]
++import app
++import eyecolour
++import savedit
++import test_charlooks_157 as CL
++
++class EyeColourPatch(unittest.TestCase):
++    def test_not_sent(self):
++        self.assertNotIn('eyeColour', app.patch_edits({'money': []}))
++
++    def test_bad_shape(self):
++        with self.assertRaises(ValueError):
++            app.patch_edits({'eyeColour': ['lucia']})
++
++    def test_all_available_alternatives(self):
++        original = CL.save()
++        before = eyecolour.read(original)
++        tested = 0
++        for who in ('lucia', 'jason'):
++            for choice in before[who]['offer']:
++                key = choice['hash']
++                if key == before[who]['current']:
++                    continue
++                body = {'eyeColour': {'experimental': True, who: {'kit': key}}}
++                edits = app.patch_edits(body)
++                self.assertEqual(edits['eyeColour'], body['eyeColour'])
++                after, log = savedit.apply(original, edits)
++                self.assertNotEqual(after, original)
++                self.assertEqual(eyecolour.read(after)[who]['current'], key)
++                other = 'jason' if who == 'lucia' else 'lucia'
++                self.assertEqual(eyecolour.read(after)[other], before[other])
++                self.assertTrue(any(r.get('feature') == 'eyecolour' for r in log))
++                tested += 1
++        self.assertEqual(tested, 3)
++
++if __name__ == '__main__':
++    unittest.main()

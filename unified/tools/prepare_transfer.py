@@ -43,7 +43,7 @@ rep('    func importTarget(for op:GarlicCore.Operation)throws->String {','''    
         return target
     }
     func importTarget(for op:GarlicCore.Operation)throws->String {''')
-rep('Label("\\(pendingCount) save(s) queued",systemImage:"tray.full").font(.caption).foregroundStyle(accent)','Label("\\(pendingCount) save(s) queued",systemImage:"tray.full").font(.caption).foregroundStyle(accent).accessibilityIdentifier("native-queue-count")')
+rep('Label("\\(pendingCount) save(s) queued",systemImage:"tray.full").font(.caption).foregroundStyle(accent)','Label("\\(pendingCount) save(s) queued",systemImage:"tray.full").font(.caption).foregroundStyle(accent).accessibilityElement(children:.ignore).accessibilityLabel("Queued saves").accessibilityValue(Text(verbatim:String(pendingCount))).accessibilityIdentifier("native-queue-count")')
 rep('case home, saves, activity, settings','case home, saves, smart, activity, settings')
 rep('private var tab: MobileTab = .home','private var tab: MobileTab = (ProcessInfo.processInfo.arguments.contains("--mazen-unified-smoke") || ProcessInfo.processInfo.arguments.contains("--mazen-import-ui-test")) ? .smart : .home')
 rep('            NavigationStack { saves }.tabItem { Label("Saves",systemImage:"folder") }.tag(MobileTab.saves)','''            NavigationStack { saves }.tabItem { Label("Saves",systemImage:"folder") }.tag(MobileTab.saves)
@@ -96,7 +96,7 @@ assert n.count(a)==1
 n=n.replace(a,a+'.accessibilityIdentifier("local-zip-confirm")')
 p.write_text(n)
 p=root/'project.yml'
-s=p.read_text().replace('        CFBundleDisplayName: MAZEN ST','        CFBundleDisplayName: MAZEN-ST').replace('        INFOPLIST_KEY_CFBundleDisplayName: MAZEN ST','        INFOPLIST_KEY_CFBundleDisplayName: MAZEN-ST').replace('PRODUCT_BUNDLE_IDENTIFIER: dev.mazenst.ios','PRODUCT_BUNDLE_IDENTIFIER: dev.mazenst.ios.unifiedpreview').replace('MARKETING_VERSION: 0.4.100','MARKETING_VERSION: 0.5.3').replace('CURRENT_PROJECT_VERSION: 113','CURRENT_PROJECT_VERSION: 117').replace('        UILaunchScreen: {}','''        UILaunchScreen: {}
+s=p.read_text().replace('        CFBundleDisplayName: MAZEN ST','        CFBundleDisplayName: MAZEN-ST').replace('        INFOPLIST_KEY_CFBundleDisplayName: MAZEN ST','        INFOPLIST_KEY_CFBundleDisplayName: MAZEN-ST').replace('PRODUCT_BUNDLE_IDENTIFIER: dev.mazenst.ios','PRODUCT_BUNDLE_IDENTIFIER: dev.mazenst.ios.unifiedpreview').replace('MARKETING_VERSION: 0.4.100','MARKETING_VERSION: 0.5.4').replace('CURRENT_PROJECT_VERSION: 113','CURRENT_PROJECT_VERSION: 118').replace('        UILaunchScreen: {}','''        UILaunchScreen: {}
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
           NSExceptionDomains:
@@ -133,3 +133,4 @@ from patch_preview4 import patch_preview4
 patch_preview4(root)
 import subprocess
 subprocess.run([sys.executable,str(Path(__file__).with_name('stage_copy_feature.py')),'native',str(root)],check=True)
+subprocess.run([sys.executable,str(Path(__file__).resolve().parents[1]/'garlic-upstream-v0432/patch_garlic_upstream.py'),str(root)],check=True)
