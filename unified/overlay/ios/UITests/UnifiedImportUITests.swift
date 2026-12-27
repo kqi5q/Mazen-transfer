@@ -64,7 +64,8 @@ final class UnifiedImportUITests:XCTestCase {
         let documents=XCUIApplication(bundleIdentifier:"com.apple.DocumentsApp")
         let predicate=NSPredicate(format:"label CONTAINS[c] %@", "ProviderFixture")
         func visible(_ predicate:NSPredicate)->XCUIElement? {
-            for host in [app,documents] {
+            guard let launchedApp = app else { return nil }
+            for host in [launchedApp, documents] {
                 let match=host.descendants(matching:.any).matching(predicate).firstMatch
                 if match.exists && match.isHittable {return match}
             }
