@@ -37,7 +37,7 @@ jobs:
           fi
   ios:
     runs-on: macos-26-intel
-    timeout-minutes: 65
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -112,15 +112,15 @@ jobs:
           test "$(xcrun lipo -archs "$APP/Frameworks/Python.framework/Python")" = "arm64"
           mkdir -p Payload
           ditto "$APP" "Payload/$(basename "$APP")"
-          ditto -c -k --keepParent Payload MAZEN-ST-Unified-Preview2.ipa
-          unzip -tq MAZEN-ST-Unified-Preview2.ipa
-          shasum -a 256 MAZEN-ST-Unified-Preview2.ipa > MAZEN-ST-Unified-Preview2.sha256
+          ditto -c -k --keepParent Payload MAZEN-ST-Unified-Preview3.ipa
+          unzip -tq MAZEN-ST-Unified-Preview3.ipa
+          shasum -a 256 MAZEN-ST-Unified-Preview3.ipa > MAZEN-ST-Unified-Preview3.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: MAZEN-ST-Unified-Preview2
+          name: MAZEN-ST-Unified-Preview3
           path: |
-            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview2.ipa
-            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview2.sha256
+            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview3.ipa
+            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview3.sha256
           if-no-files-found: error
       - name: Launch unified app on iPhone simulator and verify editor commit
         working-directory: source/GarlicTransfer-main/ios
@@ -156,7 +156,7 @@ jobs:
           grep -q '^PASS:' "$MARKER"
       - name: Test actual local ZIP and single document picker
         working-directory: source/GarlicTransfer-main/ios
-        timeout-minutes: 12
+        timeout-minutes: 17
         run: |
           set -euo pipefail
           UDID=$(xcrun simctl list devices booted -j | python -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in d for x in d[k] if x["name"].startswith("iPhone") and x["state"]=="Booted"))')

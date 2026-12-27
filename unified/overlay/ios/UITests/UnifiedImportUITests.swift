@@ -49,4 +49,40 @@ final class UnifiedImportUITests:XCTestCase {
         file.tap()
         dismissNoticeAndCheck("SARC0009")
     }
+    func testTransferToNativeEncryptionQueueAndTrashRestore() {
+        let local=app.buttons["unified-import-local"]
+        XCTAssertTrue(local.waitForExistence(timeout:20));local.tap()
+        let entry=app.buttons["local-zip-EncryptFixture.zip"]
+        XCTAssertTrue(entry.waitForExistence(timeout:20));entry.tap()
+        app.buttons["local-zip-confirm"].tap()
+        dismissNoticeAndCheck("SARC0005")
+        let queue=app.buttons["smart-queue-EncryptFixture.zip"]
+        for _ in 0..<12 {if queue.exists && queue.isHittable {break};app.swipeUp()}
+        XCTAssertTrue(queue.waitForExistence(timeout:15));queue.tap()
+        let confirm=app.buttons["smart-encryption-confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout:35))
+        XCTAssertTrue(confirm.isEnabled,"Same original owner must make a valid target without requiring another sign-in")
+        confirm.tap()
+        let count=app.descendants(matching:.any).matching(identifier:"native-queue-count").firstMatch
+        for _ in 0..<12 {
+            if count.waitForExistence(timeout:3) {break}
+            app.swipeUp()
+        }
+        XCTAssertTrue(count.waitForExistence(timeout:15),"Must navigate to existing native encryption queue")
+        XCTAssertTrue(count.label.contains("6"),"All six complete save roots queued, no network job submitted")
+        let smart=app.tabBars.buttons.matching(NSPredicate(format:"label CONTAINS[c] %@ OR label CONTAINS %@", "My saves","تخزيناتي")).firstMatch
+        XCTAssertTrue(smart.waitForExistence(timeout:10));smart.tap()
+        let remove=app.buttons["smart-remove-EncryptFixture.zip"]
+        for _ in 0..<12 {if remove.exists && remove.isHittable {break};app.swipeUp()}
+        XCTAssertTrue(remove.waitForExistence(timeout:15));remove.tap()
+        let delete=app.buttons["smart-confirm-trash"]
+        XCTAssertTrue(delete.waitForExistence(timeout:10));delete.tap()
+        let trash=app.buttons["smart-trash"]
+        for _ in 0..<12 {if trash.exists && trash.isHittable {break};app.swipeDown()}
+        XCTAssertTrue(trash.waitForExistence(timeout:20));trash.tap()
+        let restore=app.buttons["smart-restore-EncryptFixture.zip"]
+        XCTAssertTrue(restore.waitForExistence(timeout:20));restore.tap()
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == false"),object:restore)],timeout:15),.completed)
+    }
+
 }

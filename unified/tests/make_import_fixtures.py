@@ -9,3 +9,19 @@ for filename,slot in [('ImportFixture.zip','SARC0008'),('ProviderFixture.zip','S
             z.writestr(f'companions/file{i:02}.bin',bytes([i])*64)
     with zipfile.ZipFile(root/filename) as z:
         assert len(z.infolist())==33 and z.testzip() is None
+# Structurally valid synthetic ownership metadata (NOT a real account or save).
+# Actual encryption is intentionally not sent to any service in CI.
+import struct
+sfo=struct.pack('<4sIIII',b'\0PSF',0x101,36,48,1)+struct.pack('<HHIII',0,4,8,8,0)+b'ACCOUNT_ID\0\0'+bytes(range(1,9))
+with zipfile.ZipFile(root/'EncryptFixture.zip','w',zipfile.ZIP_DEFLATED) as z:
+    names=['SARC0004','SARC0005','SARC0006','Player','SettingsProfileSettings','memory.dat']
+    for i,n in enumerate(names):
+        folder='sdimg_SAVEDATA'+n
+        z.writestr(f'{folder}/{n}',raw if n.startswith('SARC') else b'synthetic companion')
+        z.writestr(f'{folder}/sce_sys/param.sfo',sfo)
+        z.writestr(f'{folder}/sce_sys/keystone',bytes([i+1])*96)
+        z.writestr(f'{folder}/chives.json',b'{}')
+        z.writestr(f'{folder}/companion.dat',b'\0')
+        if i<3:z.writestr(f'{folder}/sce_sys/icon0.png',b'synthetic example')
+with zipfile.ZipFile(root/'EncryptFixture.zip') as z:
+    assert len(z.infolist())==33 and z.testzip() is None

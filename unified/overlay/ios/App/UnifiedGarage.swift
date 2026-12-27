@@ -128,6 +128,7 @@ private struct ActiveGarage: Codable {
 }
 @MainActor final class UnifiedLibraryModel: ObservableObject {
     @Published var archives: [SmartSaveArchive] = []
+    @Published var trash:[SmartSaveArchive]=[]
     @Published var message = ""
     @Published var importNotice: String?
     @Published var busy = false
@@ -147,6 +148,7 @@ private struct ActiveGarage: Codable {
         set { UserDefaults.standard.set(newValue,forKey:"mazen.smart.source.v1") }
     }
     var hasActive: Bool {active != nil}
+    var activeArchive:SmartSaveArchive? {active.flatMap{binding in archives.first{$0.id==binding.archive}}}
     private func getManager() throws -> SmartSaveManager {
         if let manager { return manager }
         let new = try SmartSaveManager(root:root.appendingPathComponent("Archives",isDirectory:true))
@@ -163,7 +165,7 @@ private struct ActiveGarage: Codable {
         active = value
     }
     func reload() async {
-        do { archives = try await getManager().archives() }
+        do { archives = try await getManager().archives();trash=try await getManager().trashedArchives() }
         catch {message = error.localizedDescription}
     }
     func importURLs(_ urls: [URL], source: UUID? = nil) async {
@@ -283,6 +285,67 @@ private struct ActiveGarage: Codable {
             try data.write(to:output,options:.atomic);exportURL=output
         } catch {message=error.localizedDescription}
     }
+    func inspectForEncryption(_ selected:[SmartSaveArchive]) async throws -> UnifiedEncryptionDraft {
+        guard !busy else{throw UnifiedFailure(message:"هناك عملية جارية. انتظر انتهاءها.")}
+        guard !selected.isEmpty else{throw UnifiedFailure(message:"اختر تخزينة واحدة على الأقل.")}
+        busy=true;defer{busy=false}
+        _ = try getManager()
+        var warning:String?
+        if let binding=active,selected.contains(where:{$0.id==binding.archive}) {
+            do {try await syncInternal(showStatus:true)}
+            catch where error.localizedDescription=="selection_changed" {
+                // The editor may have been closed using its own Close file action.
+                // Never associate another save with the old archive. Explicitly
+                // review the last successfully committed revision before queueing.
+                try persist(nil)
+                warning="انغلق المحرر أو تغيّر الملف المفتوح. سيتم تجهيز آخر نسخة مؤكدة الحفظ في تخزيناتي فقط. راجع عدد الملفات المعدلة قبل المتابعة."
+            }
+        }
+        let manager=try getManager()
+        var count=0, owners=Set<String>()
+        let current=try await manager.archives()
+        let ids=Set(selected.map(\.id))
+        let latest=current.filter{ids.contains($0.id)}
+        guard latest.count==ids.count else{throw UnifiedFailure(message:"تعذر العثور على إحدى التخزينات المحددة.")}
+        for archive in latest {
+            do {
+                let info=try await manager.encryptionInfo(archive.id)
+                count += info.slotCount;owners.formUnion(info.owners)
+            } catch {
+                throw UnifiedFailure(message:archive.name+" — "+error.localizedDescription+". تحتاج ملف ZIP الكامل المفكوك؛ لا يكفي ملف SARC وحده.")
+            }
+        }
+        return UnifiedEncryptionDraft(archives:latest,owners:owners.sorted(),slotCount:count,warning:warning)
+    }
+    func removeFromLibrary(_ archive:SmartSaveArchive) async {
+        guard !busy else{return};busy=true;defer{busy=false}
+        do {
+            if active?.archive==archive.id {
+                do {try await syncInternal(showStatus:true);try await runtime.close()}
+                catch where error.localizedDescription=="selection_changed" {
+                    // Do not close a different independently opened save.
+                }
+                try persist(nil);showEditor=false
+            }
+            try await getManager().moveToTrash(archive.id)
+            message="نُقلت إلى سلة المحذوفات. لم تُحذف الملفات الأصلية أو النسخ الاحتياطية."
+            await reload()
+        } catch {message=error.localizedDescription;importNotice=message}
+    }
+    func restoreDeleted(_ archive:SmartSaveArchive) async {
+        guard !busy else{return};busy=true;defer{busy=false}
+        do {try await getManager().restoreFromTrash(archive.id);message="أُعيدت التخزينة إلى تخزيناتي.";await reload()}
+        catch {message=error.localizedDescription;importNotice=message}
+    }
+    func eraseDeleted(_ archive:SmartSaveArchive) async {
+        guard !busy else{return};busy=true;defer{busy=false}
+        do {
+            try await getManager().permanentlyDeleteTrashed(archive.id)
+            sources.removeValue(forKey:archive.id.uuidString)
+            message="حُذفت النسخة المحلية فقط. المصدر في الملفات والسوني لم يتغير."
+            await reload()
+        } catch {message=error.localizedDescription;importNotice=message}
+    }
     func package(_ archive: SmartSaveArchive, encrypt: Bool) async -> URL? {
         guard !busy else{return nil};busy=true;defer{busy=false}
         do {
@@ -363,6 +426,69 @@ private struct ActiveGarage: Codable {
     }
 }
 
+struct UnifiedEncryptionDraft:Identifiable {
+    let id=UUID()
+    let archives:[SmartSaveArchive]
+    let owners:[String]
+    let slotCount:Int
+    let warning:String?
+}
+@MainActor private struct UnifiedEncryptionSheet:View {
+    @ObservedObject var model:Model
+    let draft:UnifiedEncryptionDraft
+    let queued:(String)->Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
+    @State private var targetChoice:String=""
+    @State private var manual=""
+    private func l(_ ar:String,_ en:String)->String{locale.language.languageCode?.identifier=="ar" ? ar:en}
+    private var target:String {
+        if targetChoice=="original" {return draft.owners.count==1 ? draft.owners[0]:""}
+        if targetChoice=="manual" {return manual.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()}
+        return model.psnAccounts.accounts.first{ $0.id.uuidString==targetChoice }?.accountID ?? ""
+    }
+    var body:some View {
+        NavigationStack {
+            Form {
+                Section(l("مراجعة التشفير","Encryption review")) {
+                    Label(l("عدد ملفات التشفير: \(draft.slotCount)","Encryption jobs: \(draft.slotCount)"),systemImage:"tray.full")
+                    ForEach(draft.archives) {archive in
+                        VStack(alignment:.leading){
+                            Text(archive.name)
+                            Text(l("r\(archive.revision) • \(archive.changedPaths.count) ملف معدل","r\(archive.revision) • \(archive.changedPaths.count) changed")).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    if let warning=draft.warning {Text(warning).foregroundStyle(.orange)}
+                    if draft.owners.count>1 {Text(l("تنبيه: الملفات لأكثر من حساب. حدد الحساب الصحيح؛ لا يتم اختيار حساب تلقائيًا.","Multiple original owners. Choose the correct account explicitly.")).foregroundStyle(.orange)}
+                }
+                Section(l("الحساب المستهدف","Target account")) {
+                    Picker(l("حساب PSN","PSN account"),selection:$targetChoice) {
+                        if draft.owners.count==1 {Text(l("نفس الحساب الأصلي","Keep original account")).tag("original")}
+                        ForEach(model.psnAccounts.accounts){a in Text(a.name).tag(a.id.uuidString)}
+                        Text(l("إدخال Account ID يدويًا","Enter Account ID manually")).tag("manual")
+                    }.accessibilityIdentifier("smart-encryption-account")
+                    if targetChoice=="manual" {
+                        PrivacyTextField("16-character Account ID",text:$manual).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    }
+                    if !model.backendReady {Text(l("يمكن تجهيز الطابور الآن، لكن يلزم تسجيل الدخول إلى GarlicSaves قبل بدء التشفير.","You can queue now; authorize GarlicSaves before starting encryption.")).foregroundStyle(.orange)}
+                    Text(l("تجهيز الملف لا يرسل شيئًا للسيرفر. بعده تفتح صفحة التشفير وتضغط بدء الطابور.","Queuing does not transmit anything. Start the encryption queue on the next screen.")).font(.caption)
+                }
+            }.navigationTitle(l("إعادة التشفير","Encrypt with GarlicSaves"))
+            .toolbar {
+                ToolbarItem(placement:.cancellationAction){Button(l("إلغاء","Cancel")){dismiss()}}
+                ToolbarItem(placement:.confirmationAction){
+                    Button(l("تجهيز الطابور","Queue encryption")){queued(target)}
+                        .accessibilityIdentifier("smart-encryption-confirm")
+                        .disabled(!AccountID.valid(target)||model.busy)
+                }
+            }
+            .onAppear {
+                if draft.owners.count==1 {targetChoice="original"}
+                else {targetChoice="manual"}
+            }
+        }
+    }
+}
 private enum UnifiedImportMode:String,Identifiable {
     case file,folder,local
     var id:String {rawValue}
@@ -399,7 +525,13 @@ private struct UnifiedDocumentPicker:UIViewControllerRepresentable {
 }
 @MainActor struct UnifiedLibraryView: View {
     @ObservedObject var model: Model
+    let onEncryptionQueued:()->Void
     @StateObject private var library=UnifiedLibraryModel()
+    @State private var encryptionDraft:UnifiedEncryptionDraft?
+    @State private var pendingEditorEncryption:SmartSaveArchive?
+    @State private var deleting:[SmartSaveArchive]=[]
+    @State private var erasing:SmartSaveArchive?
+    @State private var showTrash=false
     @State private var picker:UnifiedImportMode?
     private struct PendingImport {let urls:[URL];let scoped:[URL]}
     @State private var pendingImport:PendingImport?
@@ -407,6 +539,40 @@ private struct UnifiedDocumentPicker:UIViewControllerRepresentable {
     @State private var chosen: Set<UUID> = []
     @Environment(\.locale) private var locale
     private func l(_ ar:String,_ en:String)->String {locale.language.languageCode?.identifier=="ar" ? ar : en}
+    private func reviewEncryption(_ archives:[SmartSaveArchive]) {
+        Task {
+            do {encryptionDraft=try await library.inspectForEncryption(archives)}
+            catch {library.message=error.localizedDescription;library.importNotice=library.message}
+        }
+    }
+    private func submitEncryption(_ draft:UnifiedEncryptionDraft,target:String) {
+        encryptionDraft=nil
+        Task {
+            var urls=[URL](),origins=[URL:UUID](),ids=[URL:UUID]()
+            for archive in draft.archives {
+                guard let file=await library.package(archive,encrypt:true) else{
+                    library.importNotice=library.message
+                    for url in urls {try? FileManager.default.removeItem(at:url.deletingLastPathComponent())}
+                    return
+                }
+                urls.append(file);ids[file]=archive.id
+                if let source=library.sourceID(archive){origins[file]=source}
+            }
+            model.importFiles(urls,operation:.encrypt,target:target,smartSourceIDs:origins,smartArchiveIDs:ids,smartCompletion:{result in
+                // Queue owns validated copies after import, so the handoff temp ZIPs can go.
+                for url in urls {try? FileManager.default.removeItem(at:url.deletingLastPathComponent())}
+                switch result {
+                case .success(let count):
+                    library.message="تم تجهيز \(count) ملف جديد للتشفير. افتح الطابور وابدأ التشفير."
+                    chosen.removeAll()
+                    onEncryptionQueued()
+                case .failure(let error):
+                    library.message="تعذّر تجهيز طابور التشفير: "+error.localizedDescription
+                    library.importNotice=library.message
+                }
+            })
+        }
+    }
     private func finishPick(_ urls:[URL]) {
         guard pendingImport == nil else{return}
         let scoped=urls.filter{$0.startAccessingSecurityScopedResource()}
@@ -437,24 +603,15 @@ private struct UnifiedDocumentPicker:UIViewControllerRepresentable {
                 Button {Task{await library.standalone()}} label:{Label(l("فتح Save Garage بشكل مستقل","Open standalone Save Garage"),systemImage:"gamecontroller")}
                 if library.hasActive {Button {Task{await library.resumeEditor()}} label:{Label(l("متابعة التخزينة الحالية","Resume current save"),systemImage:"arrow.uturn.forward")}}
                 if !chosen.isEmpty {
-                    Button {
-                        Task {
-                            do {
-                                let target=try model.importTarget(for:.encrypt)
-                                var urls=[URL](), origins=[URL:UUID]()
-                                let selected=library.archives.filter{chosen.contains($0.id)}
-                                for archive in selected {
-                                    guard let url=await library.package(archive,encrypt:true) else{return}
-                                    urls.append(url)
-                                    if let id=library.sourceID(archive) {origins[url]=id}
-                                }
-                                model.importFiles(urls,operation:.encrypt,target:target,smartSourceIDs:origins)
-                                chosen.removeAll()
-                            } catch {library.message=error.localizedDescription}
-                        }
-                    } label:{Label(l("تجهيز المحدد للتشفير (\(chosen.count))","Queue selected (\(chosen.count))"),systemImage:"lock.shield")}
-                    .disabled(model.busy)
+                    Button {reviewEncryption(library.archives.filter{chosen.contains($0.id)})} label:{
+                        Label(l("تشفير المحدد (\(chosen.count))","Encrypt selected (\(chosen.count))"),systemImage:"lock.shield")
+                    }.disabled(model.busy)
+                    Button(role:.destructive) {
+                        deleting=library.archives.filter{chosen.contains($0.id)}
+                    } label:{Label(l("حذف المحدد","Remove selected"),systemImage:"trash")}
                 }
+                Button {showTrash=true} label:{Label(l("سلة المحذوفات (\(library.trash.count))","Trash (\(library.trash.count))"),systemImage:"trash")}
+                    .accessibilityIdentifier("smart-trash")
                 if library.busy {ProgressView(l("جاري العمل…","Working…"))}
                 if !library.message.isEmpty {Text(library.message).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)}
             }
@@ -494,16 +651,12 @@ private struct UnifiedDocumentPicker:UIViewControllerRepresentable {
                     }
                     Button {Task{await library.history(archive)}} label:{Label(l("النسخ الاحتياطية","Backups"),systemImage:"clock.arrow.circlepath")}
                     Button {Task{if let file=await library.package(archive,encrypt:false){share=UnifiedExport(url:file)}}} label:{Label(l("تصدير ZIP","Export ZIP"),systemImage:"square.and.arrow.up")}
-                    Button {
-                        Task {
-                            do {
-                                let target=try model.importTarget(for:.encrypt)
-                                if let file=await library.package(archive,encrypt:true) {
-                                    model.importFiles([file],operation:.encrypt,target:target,smartSourceID:library.sourceID(archive))
-                                }
-                            } catch {library.message=error.localizedDescription}
-                        }
-                    } label:{Label(l("فحص وتجهيز إعادة التشفير","Validate & queue encryption"),systemImage:"lock.shield")}.disabled(model.busy)
+                    Button {reviewEncryption([archive])} label:{
+                        Label(l("إرسال إلى تشفير GarlicSaves","Send to GarlicSaves encryption"),systemImage:"lock.shield")
+                    }.disabled(model.busy).accessibilityIdentifier("smart-queue-"+archive.name)
+                    Button(role:.destructive){deleting=[archive]} label:{
+                        Label(l("حذف من تخزيناتي","Remove from My saves"),systemImage:"trash")
+                    }.accessibilityIdentifier("smart-remove-"+archive.name)
                 } header:{
                     Button {
                         if chosen.contains(archive.id) {chosen.remove(archive.id)} else {chosen.insert(archive.id)}
@@ -519,7 +672,7 @@ private struct UnifiedDocumentPicker:UIViewControllerRepresentable {
                 UnifiedDocumentPicker(folder:mode == .folder,selected:{urls in finishPick(urls)},canceled:{picker=nil})
             }
         }
-        .alert(l("نتيجة الاستيراد","Import result"),isPresented:Binding(get:{library.importNotice != nil},set:{if !$0 {library.importNotice=nil}})) {
+        .alert(l("نتيجة العملية","Result"),isPresented:Binding(get:{library.importNotice != nil},set:{if !$0 {library.importNotice=nil}})) {
             Button(l("تم","OK"),role:.cancel){library.importNotice=nil}
         } message:{Text(library.importNotice ?? "")}
         .disabled(library.busy)
@@ -527,17 +680,55 @@ private struct UnifiedDocumentPicker:UIViewControllerRepresentable {
             await library.reload()
             #if targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains("--mazen-import-ui-test") {
-                if let fixture=Bundle.main.resourceURL?.appendingPathComponent("ImportFixture.zip"),FileManager.default.fileExists(atPath:fixture.path) {
-                    let folder=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("Imports",isDirectory:true)
-                    try? FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
-                    let target=folder.appendingPathComponent("ImportFixture.zip")
-                    if !FileManager.default.fileExists(atPath:target.path) {try? FileManager.default.copyItem(at:fixture,to:target)}
+                let folder=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("Imports",isDirectory:true)
+                try? FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+                for filename in ["ImportFixture.zip","ProviderFixture.zip","EncryptFixture.zip"] {
+                    if let fixture=Bundle.main.resourceURL?.appendingPathComponent(filename),FileManager.default.fileExists(atPath:fixture.path) {
+                        let target=folder.appendingPathComponent(filename)
+                        if !FileManager.default.fileExists(atPath:target.path) {try? FileManager.default.copyItem(at:fixture,to:target)}
+                    }
                 }
             } else {await library.simulatorSmoke()}
             #endif
         }
         .refreshable {await library.reload()}
         .sheet(item:$share) {item in UnifiedShare(url:item.url)}
+        .sheet(item:$encryptionDraft) {draft in
+            UnifiedEncryptionSheet(model:model,draft:draft,queued:{target in submitEncryption(draft,target:target)})
+        }
+        .confirmationDialog(l("حذف التخزينة من تخزيناتي؟","Move this archive to Trash?"),isPresented:Binding(get:{!deleting.isEmpty},set:{if !$0 {deleting=[]}}),titleVisibility:.visible,presenting:deleting.isEmpty ? nil : deleting) { selected in
+            Button(l("نقل إلى سلة المحذوفات","Move to Trash"),role:.destructive) {
+                chosen.subtract(selected.map(\.id))
+                deleting=[]
+                Task{for archive in selected {await library.removeFromLibrary(archive)}}
+            }.accessibilityIdentifier("smart-confirm-trash")
+            Button(l("إلغاء","Cancel"),role:.cancel){deleting=[]}
+        } message:{_ in Text(l("يمكن استرجاعها لاحقًا. الملف الأصلي في الملفات وبيانات PS5 لا تتغير.","Recover it later; original Files and PS5 data remain unchanged."))}
+        .sheet(isPresented:$showTrash) {
+            NavigationStack {
+                List {
+                    if library.trash.isEmpty {Text(l("لا توجد تخزينات محذوفة.","Trash is empty."))}
+                    ForEach(library.trash) {archive in
+                        VStack(alignment:.leading,spacing:8) {
+                            Text(archive.name)
+                            HStack {
+                                Button(l("استرجاع","Restore")){Task{await library.restoreDeleted(archive)}}.buttonStyle(.bordered)
+                                    .accessibilityIdentifier("smart-restore-"+archive.name)
+                                Button(l("حذف نهائي","Delete permanently"),role:.destructive){erasing=archive}.buttonStyle(.bordered)
+                            }
+                        }
+                    }
+                }.navigationTitle(l("سلة المحذوفات","Trash"))
+                .toolbar {ToolbarItem(placement:.cancellationAction){Button(l("إغلاق","Close")){showTrash=false}}}
+                .confirmationDialog(l("حذف هذه النسخة المحلية نهائيًا؟","Permanently delete this local copy?"),isPresented:Binding(get:{erasing != nil},set:{if !$0 {erasing=nil}}),titleVisibility:.visible,presenting:erasing) { archive in
+                    Button(l("حذف نهائي مع النسخ الاحتياطية المحلية","Delete local copy and its backups"),role:.destructive) {
+                        Task{await library.eraseDeleted(archive)};erasing=nil
+                    }
+                    Button(l("إلغاء","Cancel"),role:.cancel){erasing=nil}
+                } message:{_ in Text(l("لا يمكن استرجاع نسخ هذا الاستيراد بعد الحذف النهائي. لا يُحذف الملف الخارجي أو أي تخزينة في PS5.","This removes only managed local copies and backups; external Files and PS5 remain untouched."))}
+            }
+        }
+
         .sheet(item:$library.historyArchive) {archive in
             NavigationStack {List(library.histories) {revision in
                 VStack(alignment:.leading) {
@@ -555,7 +746,12 @@ private struct UnifiedDocumentPicker:UIViewControllerRepresentable {
               }
             }
         }
-        .fullScreenCover(isPresented:$library.showEditor) {
+        .fullScreenCover(isPresented:$library.showEditor,onDismiss:{
+            if let archive=pendingEditorEncryption {
+                pendingEditorEncryption=nil
+                reviewEncryption([archive])
+            }
+        }) {
             VStack(spacing:0) {
                 HStack {
                     Button {library.showEditor=false} label:{Image(systemName:"chevron.backward").padding(8)}.accessibilityLabel(l("الرجوع دون الإغلاق","Back without closing"))
@@ -569,8 +765,17 @@ private struct UnifiedDocumentPicker:UIViewControllerRepresentable {
                 }
                 if !library.message.isEmpty {Text(library.message).font(.caption2).lineLimit(3).padding(5)}
                 if library.hasActive {
-                    Button {Task{await library.sync()}} label:{Label(l("حفظ في تخزيناتي","Sync to my saves"),systemImage:"checkmark.shield")}
-                        .buttonStyle(.borderedProminent).padding(6)
+                    HStack {
+                        Button {Task{await library.sync()}} label:{Label(l("حفظ في تخزيناتي","Sync to my saves"),systemImage:"checkmark.shield")}
+                            .buttonStyle(.borderedProminent)
+                        if let archive=library.activeArchive {
+                            Button {
+                                pendingEditorEncryption=archive
+                                library.showEditor=false
+                            } label:{Label(l("إلى التشفير","Encrypt"),systemImage:"lock.shield")}.buttonStyle(.bordered)
+                        }
+                    }.padding(6)
+                    Text(l("اضغط Save edits داخل المحرر أولًا، ثم اختر إلى التشفير.","Use Save edits inside the editor first, then Encrypt.")).font(.caption2).foregroundStyle(.secondary)
                 }
             }
             .interactiveDismissDisabled()

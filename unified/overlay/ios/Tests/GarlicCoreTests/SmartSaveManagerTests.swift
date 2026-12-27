@@ -287,6 +287,36 @@ final class SmartSaveManagerTests: XCTestCase {
         } catch {}
     }
 
+    func testTrashAndRestoreKeepOriginalAndBackups() async throws {
+        let tmp=try scratch()
+        defer{try? FileManager.default.removeItem(at:tmp)}
+        let manager=try SmartSaveManager(root:tmp.appendingPathComponent("store"))
+        let source=tmp.appendingPathComponent("trash-fixture.zip")
+        let original=try writeZIP([("slot/SARC0007",jsav(7)),("slot/sce_sys/param.sfo",sfo()),("slot/sce_sys/keystone",Data(repeating:1,count:96)),("slot/chives.json",Data("{}".utf8))],to:source)
+        let imported=try await manager.importFiles([source])
+        let archive=try XCTUnwrap(imported.first)
+        let info=try await manager.encryptionInfo(archive.id)
+        XCTAssertEqual(info.slotCount,1)
+        XCTAssertEqual(info.owners,["0102030405060708"])
+        let modified=try await manager.replace(archive.slots[0],data:jsav(8))
+        try await manager.moveToTrash(archive.id)
+        let live=try await manager.archives(),trash=try await manager.trashedArchives()
+        XCTAssertTrue(live.isEmpty);XCTAssertEqual(trash.first?.changedPaths,modified.changedPaths)
+        let history=try await manager.backups(archive.id)
+        XCTAssertEqual(history.count,2)
+        do {_ = try await manager.workingFile(for:modified.slots[0]); XCTFail("Trash must not be editable")}catch {}
+        try await manager.restoreFromTrash(archive.id)
+        let restored=try await manager.archives()
+        XCTAssertEqual(restored.first?.changedPaths,modified.changedPaths)
+        let bytes=try await manager.workingFile(for:try XCTUnwrap(restored.first?.slots.first))
+        XCTAssertEqual(try Data(contentsOf:bytes),jsav(8))
+        try await manager.moveToTrash(archive.id)
+        try await manager.permanentlyDeleteTrashed(archive.id)
+        let empty=try await manager.trashedArchives()
+        XCTAssertTrue(empty.isEmpty)
+        XCTAssertEqual(try Data(contentsOf:source),original)
+    }
+
     func testValidationRejectsBadSectionAndDuplicatePaths() async throws {
         XCTAssertNoThrow(try SmartSaveManager.validateJSAV(jsav(1)))
         XCTAssertEqual(SmartSaveManager.sha256(Data("abc".utf8)),

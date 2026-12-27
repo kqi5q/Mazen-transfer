@@ -37,6 +37,11 @@ public struct SmartSaveRevision: Codable, Hashable, Identifiable, Sendable {
     public let changedPaths: [String]
 }
 
+public struct SmartEncryptionInfo: Sendable {
+    public let slotCount:Int
+    public let owners:[String]
+}
+
 public struct SmartSaveReplacement: Sendable {
     public let slot: SmartSaveSlot
     public let data: Data
@@ -395,17 +400,46 @@ public actor SmartSaveManager {
         return id
     }
 
-    public func archives() throws -> [SmartSaveArchive] {
+    private func trashMarker(_ id:UUID)->URL {folder(id).appendingPathComponent(".trashed")}
+    private func isTrashed(_ id:UUID)->Bool {fm.fileExists(atPath:trashMarker(id).path)}
+    private func requireLive(_ id:UUID)throws {
+        guard !isTrashed(id) else{throw Self.invalid("This archive is in Trash. Restore it first.")}
+    }
+    public func archives() throws -> [SmartSaveArchive] {try listedArchives(trashed:false)}
+    public func trashedArchives() throws -> [SmartSaveArchive] {try listedArchives(trashed:true)}
+    private func listedArchives(trashed:Bool) throws -> [SmartSaveArchive] {
         let dirs = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey,.isSymbolicLinkKey])
         return try dirs.compactMap { url -> SmartSaveArchive? in
             guard let id = UUID(uuidString: url.lastPathComponent) else { return nil }
+            guard isTrashed(id)==trashed else{return nil}
             let values = try url.resourceValues(forKeys: [.isDirectoryKey,.isSymbolicLinkKey])
             guard values.isDirectory == true, values.isSymbolicLink != true else { throw Self.invalid("Invalid archive storage.") }
             return try summary(current(id))
         }.sorted { $0.importedAt > $1.importedAt }
     }
-    public func slots(in archiveID: UUID) throws -> [SmartSaveSlot] { try summary(current(archiveID)).slots }
+    /// Reversible removal of an imported library entry, not the user's Files or PS5.
+    public func moveToTrash(_ archiveID:UUID) throws {
+        _ = try current(archiveID)
+        if !isTrashed(archiveID) {
+            try Data("trash".utf8).write(to:trashMarker(archiveID),options:.atomic)
+        }
+    }
+    public func restoreFromTrash(_ archiveID:UUID) throws {
+        _ = try current(archiveID)
+        if isTrashed(archiveID) {try fm.removeItem(at:trashMarker(archiveID))}
+    }
+    /// Only call after a second, explicit destructive confirmation in the UI.
+    public func permanentlyDeleteTrashed(_ archiveID:UUID) throws {
+        _ = try current(archiveID)
+        guard isTrashed(archiveID) else{throw Self.invalid("Move the archive to Trash first.")}
+        let dir=folder(archiveID)
+        let values=try dir.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
+        guard values.isDirectory==true,values.isSymbolicLink != true else{throw Self.invalid("Invalid archive path.")}
+        try fm.removeItem(at:dir)
+    }
+    public func slots(in archiveID: UUID) throws -> [SmartSaveSlot] {try requireLive(archiveID);return try summary(current(archiveID)).slots}
     private func locate(_ slot: SmartSaveSlot, in m: Manifest) throws -> FileRecord {
+        try requireLive(m.id)
         guard slot.archiveID == m.id, slot.revision == m.revision,
               Self.isSlotPath(slot.relativePath, kind: m.kind),
               let file = m.files.first(where: { $0.path == slot.relativePath }), file.hash == slot.sha256, file.validSave else {
@@ -511,6 +545,7 @@ public actor SmartSaveManager {
         return Array(snapshots.reversed())
     }
     public func restore(_ archiveID: UUID, revision: Int) throws -> SmartSaveArchive {
+        try requireLive(archiveID)
         let m = try current(archiveID), dir = folder(archiveID)
         guard try backups(archiveID).contains(where: { $0.revision == revision }) else { throw Self.invalid("Choose an existing backup.") }
         let saved = try decode(revisionURL(dir, revision))
@@ -554,20 +589,21 @@ public actor SmartSaveManager {
         }
         return bytes
     }
-    private func validatePS5Metadata(_ m: Manifest) throws {
+    private func validatePS5Metadata(_ m: Manifest) throws -> SmartEncryptionInfo {
         let files = Dictionary(uniqueKeysWithValues: m.files.map { ($0.path, $0) })
         let suffix = "sce_sys/param.sfo"
         let metadata = files.keys.filter { $0 == suffix || $0.hasSuffix("/" + suffix) }
         guard !metadata.isEmpty else { throw Self.invalid("PS5 metadata is missing (param.sfo).") }
         let roots = metadata.map { String($0.dropLast(suffix.count)) }
         let dir = folder(m.id)
+        var owners=Set<String>()
         for parent in roots {
             guard let sfo = files[parent + suffix],
                   let key = files[parent + "sce_sys/keystone"], key.size > 0,
                   let chives = files[parent + "chives.json"], chives.size > 0, chives.size <= 1024 * 1024 else {
                 throw Self.invalid("Incomplete decrypted PS5 save metadata.")
             }
-            _ = try SaveOwner.fromSFO(checkedData(sfo, in: dir))
+            owners.insert(try SaveOwner.fromSFO(checkedData(sfo, in: dir)))
             guard (try JSONSerialization.jsonObject(with: checkedData(chives, in: dir))) is [String: Any] else {
                 throw Self.invalid("Invalid chives metadata.")
             }
@@ -580,6 +616,15 @@ public actor SmartSaveManager {
                 throw Self.invalid("Nested decrypted PS5 save metadata is ambiguous.")
             }
         }
+        return SmartEncryptionInfo(slotCount:roots.count,owners:owners.sorted())
+    }
+    /// Read target ownership metadata only; actual ZIP integrity and worker
+    /// input limits are checked again when packaging.
+    public func encryptionInfo(_ id:UUID) throws -> SmartEncryptionInfo {
+        try requireLive(id)
+        let m=try current(id)
+        guard m.kind != .looseSave else{throw Self.invalid("Import the full decrypted PS5 ZIP containing the SARC and its metadata first.")}
+        return try validatePS5Metadata(m)
     }
 
     /// A verified snapshot is saved before re-encryption. The output ZIP is
@@ -587,13 +632,14 @@ public actor SmartSaveManager {
     /// inputs lack the PS5 metadata required for encryption and stay export-only.
     public func exportArchive(_ archiveID: UUID, to destination: URL,
                               forEncryption: Bool = false) throws -> URL {
+        try requireLive(archiveID)
         let m = try current(archiveID)
         let bytes = try archiveData(m)
         if forEncryption {
             guard m.kind != .looseSave else { throw Self.invalid("Import the full decrypted PS5 ZIP to encrypt a save.") }
             // This is the native application's existing worker input validator
             // and splitter. It refuses incomplete, ambiguous or oversized saves.
-            try validatePS5Metadata(m)
+            _ = try validatePS5Metadata(m)
             _ = try SaveOwner.importDecryptedArchives(bytes, limit: WorkerClient.maxInput)
             let dir = folder(m.id)
             let snapshot = Manifest(id: m.id, name: m.name, kind: m.kind, importedAt: m.importedAt, originalZIPHash: m.originalZIPHash,

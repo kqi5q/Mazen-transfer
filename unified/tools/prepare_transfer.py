@@ -9,12 +9,19 @@ def rep(a,b):
  global s
  if s.count(a)!=1: raise SystemExit('Missing unique integration anchor: '+a[:70])
  s=s.replace(a,b,1)
-rep('func importFiles(_ urls:[URL],operation op:GarlicCore.Operation,target:String) {','func importFiles(_ urls:[URL],operation op:GarlicCore.Operation,target:String,smartSourceID:UUID?=nil,smartSourceIDs:[URL:UUID]=[:]) {')
+rep('func importFiles(_ urls:[URL],operation op:GarlicCore.Operation,target:String) {','func importFiles(_ urls:[URL],operation op:GarlicCore.Operation,target:String,smartSourceID:UUID?=nil,smartSourceIDs:[URL:UUID]=[:],smartArchiveIDs:[URL:UUID]=[:],smartCompletion:((Result<Int,Error>)->Void)?=nil) {')
+rep('    var targetTitleID: String?\n}','    var targetTitleID: String?\n    var smartArchiveID: UUID?\n}')
+rep('guard !busy,queueAvailable,!urls.isEmpty else {reportImportEvent("No files imported, finish active work or select files again.");return}','guard !busy,queueAvailable,!urls.isEmpty else {\n            let issue=WorkerError.invalid("No files imported, finish active work or select files again.")\n            reportImportEvent(issue.localizedDescription);smartCompletion?(.failure(issue));return\n        }')
+rep('reportImportEvent("Import target validation failed after file selection. Choose a saved account again.");return','let issue=WorkerError.invalid("Choose a valid target account before encryption.");reportImportEvent(issue.localizedDescription);smartCompletion?(.failure(issue));return')
+rep('                status="Imported \\(added) save(s) for \\(op.rawValue). Tap Start / resume queue."\n                recordLog("Import",status)','                status="Imported \\(added) save(s) for \\(op.rawValue). Tap Start / resume queue."\n                recordLog("Import",status)\n                smartCompletion?(.success(added))')
+rep('                if added>0 {recordLog("Import","Imported \\(added) saves before import stopped.")}\n                throw error','                if added>0 {recordLog("Import","Imported \\(added) saves before import stopped.")}\n                smartCompletion?(.failure(error))\n                throw error')
+rep('                    for entry in entries {\n                        try Task.checkCancellation()\n                        let name=entry.name','                    for entry in entries {\n                        try Task.checkCancellation()\n                        let name=entry.name\n                        if let archiveID=smartArchiveIDs[url],op == .encrypt,\n                           items.contains(where:{item in item.smartArchiveID==archiveID && item.operation==op && item.account==target && item.filename==name && item.phase != "failed" &&\n                               (try? Data(contentsOf:directory.appendingPathComponent(item.localPath),options:.mappedIfSafe))==entry.bytes}) {\n                            continue\n                        }')
 rep('appendToQueue(Item(id:id,filename:name,localPath:"\\(id.uuidString)/\\(name)",operation:op,account:target))','''var imported = Item(id:id,filename:name,localPath:"\\(id.uuidString)/\\(name)",operation:op,account:target)
                             if op == .encrypt, entries.count == 1, let sourceID = smartSourceIDs[url] ?? smartSourceID,
                                items.contains(where:{$0.id==sourceID && $0.operation == .decrypt && $0.phase=="done"}) {
                                 imported.sourceResultID = sourceID
                             }
+                            imported.smartArchiveID=smartArchiveIDs[url]
                             appendToQueue(imported)''')
 rep('    func importTarget(for op:GarlicCore.Operation)throws->String {','''    func smartWorkspaceExport(_ id:UUID) async throws -> URL {
         guard let source=items.first(where:{$0.id==id && $0.operation == .decrypt && $0.phase=="done"}),
@@ -36,10 +43,11 @@ rep('    func importTarget(for op:GarlicCore.Operation)throws->String {','''    
         return target
     }
     func importTarget(for op:GarlicCore.Operation)throws->String {''')
+rep('Label("\\(pendingCount) save(s) queued",systemImage:"tray.full").font(.caption).foregroundStyle(accent)','Label("\\(pendingCount) save(s) queued",systemImage:"tray.full").font(.caption).foregroundStyle(accent).accessibilityIdentifier("native-queue-count")')
 rep('case home, saves, activity, settings','case home, saves, smart, activity, settings')
 rep('private var tab: MobileTab = .home','private var tab: MobileTab = (ProcessInfo.processInfo.arguments.contains("--mazen-unified-smoke") || ProcessInfo.processInfo.arguments.contains("--mazen-import-ui-test")) ? .smart : .home')
 rep('            NavigationStack { saves }.tabItem { Label("Saves",systemImage:"folder") }.tag(MobileTab.saves)','''            NavigationStack { saves }.tabItem { Label("Saves",systemImage:"folder") }.tag(MobileTab.saves)
-            NavigationStack { UnifiedLibraryView(model:model) }.tabItem { Label(model.uiLocale.language.languageCode?.identifier=="ar" ? "تخزيناتي" : "My saves",systemImage:"gamecontroller") }.tag(MobileTab.smart)''')
+            NavigationStack { UnifiedLibraryView(model:model,onEncryptionQueued:{model.operation = .encrypt;tab = .saves}) }.tabItem { Label(model.uiLocale.language.languageCode?.identifier=="ar" ? "تخزيناتي" : "My saves",systemImage:"gamecontroller") }.tag(MobileTab.smart)''')
 rep('    func pairConsole() {','''    var selectedIsPaired:Bool {
         selectedConsole.map{ConsoleApprovalStore.exists($0.info.hostID)} ?? false
     }
@@ -88,7 +96,7 @@ assert n.count(a)==1
 n=n.replace(a,a+'.accessibilityIdentifier("local-zip-confirm")')
 p.write_text(n)
 p=root/'project.yml'
-s=p.read_text().replace('        CFBundleDisplayName: MAZEN ST','        CFBundleDisplayName: MAZEN-ST').replace('        INFOPLIST_KEY_CFBundleDisplayName: MAZEN ST','        INFOPLIST_KEY_CFBundleDisplayName: MAZEN-ST').replace('PRODUCT_BUNDLE_IDENTIFIER: dev.mazenst.ios','PRODUCT_BUNDLE_IDENTIFIER: dev.mazenst.ios.unifiedpreview').replace('MARKETING_VERSION: 0.4.100','MARKETING_VERSION: 0.5.1').replace('CURRENT_PROJECT_VERSION: 113','CURRENT_PROJECT_VERSION: 115').replace('        UILaunchScreen: {}','''        UILaunchScreen: {}
+s=p.read_text().replace('        CFBundleDisplayName: MAZEN ST','        CFBundleDisplayName: MAZEN-ST').replace('        INFOPLIST_KEY_CFBundleDisplayName: MAZEN ST','        INFOPLIST_KEY_CFBundleDisplayName: MAZEN-ST').replace('PRODUCT_BUNDLE_IDENTIFIER: dev.mazenst.ios','PRODUCT_BUNDLE_IDENTIFIER: dev.mazenst.ios.unifiedpreview').replace('MARKETING_VERSION: 0.4.100','MARKETING_VERSION: 0.5.2').replace('CURRENT_PROJECT_VERSION: 113','CURRENT_PROJECT_VERSION: 116').replace('        UILaunchScreen: {}','''        UILaunchScreen: {}
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
           NSExceptionDomains:
