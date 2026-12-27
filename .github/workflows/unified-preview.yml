@@ -1,0 +1,161 @@
+name: MAZEN-ST Unified Preview IPA
+on:
+  push:
+    branches: [unified-preview]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: kqi5q/SaveGarage-iOS
+          ref: 8a2a1e0692a3a74361514d9a7a75c70cbfb0db4f
+          path: garage-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install pytest playwright 'cryptography>=41,<45' 'psutil>=7,<8'
+      - run: python unified/tools/stage_garage.py garage-source
+      - run: python unified/tests/test_bridge.py garage-source
+      - working-directory: garage-source
+        run: |
+          python -m pytest -q tests/test_smart_outfit.py tests/test_modded_looks.py tests/test_wardrobe3d_builder.py tests/test_garage_mods.py tests/test_money_cash.py tests/test_consumables.py
+          PYTHONPATH=engine:tests:vendor python ios_port/tests/smart_outfit_save_http.py
+          node ios_port/tests/smart_outfit_draft.test.mjs
+      - name: Test Smart Tools
+        run: |
+          if [ -d unified/smart ]; then
+            PYTHONPATH=garage-source/ios_port/src/garagemobile/upstream/engine:garage-source/tests:garage-source/vendor python -m pytest -q unified/smart/test_*.py
+            PYTHONPATH=garage-source/tests python unified/tests/mazen_smart_http.py garage-source/ios_port/src/garagemobile/upstream
+            python -m playwright install --with-deps chromium
+            PYTHONPATH=garage-source/tests python unified/tests/mazen_smart_http.py garage-source/ios_port/src/garagemobile/upstream --browser
+          fi
+  ios:
+    runs-on: macos-26-intel
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: kqi5q/SaveGarage-iOS
+          ref: 8a2a1e0692a3a74361514d9a7a75c70cbfb0db4f
+          path: garage-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Prepare pinned native sources and dependencies
+        run: |
+          set -euo pipefail
+          unzip -q MAZEN-ST-Source.zip -d source
+          patch --batch --forward -d source/GarlicTransfer-main/ios -p1 < unified/tools/ios-save-picker.patch
+          python unified/tools/prepare_transfer.py source/GarlicTransfer-main/ios
+          python -m pip install 'briefcase==0.3.26' 'cryptography>=41,<45' 'psutil>=7,<8' pytest
+          python unified/tools/stage_garage.py garage-source
+          xcodebuild -version
+          brew install xcodegen
+      - name: Original transfer and Smart Save Manager Swift tests
+        working-directory: source/GarlicTransfer-main/ios
+        run: swift test
+      - name: Generate embedded Save Garage Python Xcode runtime
+        working-directory: garage-source/ios_port
+        env:
+          PIP_TIMEOUT: '45'
+        run: |
+          briefcase create iOS --no-input
+          python tools/patch_xcode_launcher.py build/garagemobile/ios/xcode
+      - name: Build bundled editor runtime for device and simulator
+        working-directory: garage-source/ios_port
+        run: |
+          set -euo pipefail
+          PROJECT=$(find build/garagemobile/ios/xcode -maxdepth 1 -name '*.xcodeproj' -type d -print -quit)
+          SCHEME=$(xcodebuild -project "$PROJECT" -list -json | python -c 'import json,sys; s=json.load(sys.stdin)["project"]["schemes"]; print(next((x for x in s if x.lower().replace(" ","")=="garagemobile"),s[0]))')
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$PWD/derived-device" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- EXPANDED_CODE_SIGN_IDENTITY=- build
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$PWD/derived-sim" CODE_SIGNING_ALLOWED=NO build
+      - name: Generate MAZEN-ST project
+        working-directory: source/GarlicTransfer-main/ios
+        run: |
+          set -euo pipefail
+          mkdir -p EmbeddedPython
+          ditto "$GITHUB_WORKSPACE/garage-source/ios_port/build/garagemobile/ios/xcode/Support/Python.xcframework" EmbeddedPython/Python.xcframework
+          cp LICENSE App/Resources/GarlicTransfer-LICENSE.txt
+          cp THIRD_PARTY_NOTICES.md App/Resources/GarlicTransfer-THIRD-PARTY.txt
+          printf 'Corresponding source: https://github.com/%s/tree/%s\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA" > App/Resources/GarlicTransfer-source.txt
+          # Preserve the original approved transfer helper exactly, without changing its functionality.
+          root="https://raw.githubusercontent.com/earthonion/GarlicTransfer/dad7aa1d01efaa408ffa85910e44985a1c5a0b11/poc/local_worker"
+          curl -fL --retry 2 "$root/garlic-local-worker.elf" -o App/Resources/garlic-local-worker.elf
+          echo "69d553d2c24a9152bfed9e7dcdb843c85ff63748043f7f60aaf5b41e08740f4d  App/Resources/garlic-local-worker.elf" | shasum -a 256 -c -
+          curl -fL "$root/LICENSE" -o App/Resources/garlic-local-worker-LICENSE.txt
+          curl -fL "$root/UPSTREAM.md" -o App/Resources/garlic-local-worker-source.txt
+          root="https://raw.githubusercontent.com/sharpemu/sharpemu-site/11a5671ee8fff5d3ab2b509796528f6c1bcfd393"
+          if curl -fL --retry 2 "$root/src/data/games.json" -o /tmp/games.json && curl -fL "$root/LICENSE" -o App/Resources/GameCoverIndex-LICENSE.txt && python3 Scripts/GenerateGameCoverIndex.py /tmp/games.json App/Resources/PS5CoverURLs.json; then
+            echo "Game covers ready"
+          else
+            printf '{}\n' > App/Resources/PS5CoverURLs.json
+          fi
+          swift Scripts/GenerateAppIcon.swift
+          xcodegen generate
+      - name: Build MAZEN-ST arm64 and package IPA
+        working-directory: source/GarlicTransfer-main/ios
+        run: |
+          set -euo pipefail
+          xcodebuild -project GarlicTransferIOS.xcodeproj -scheme GarlicTransferIOS -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build-device CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' ARCHS=arm64 build
+          APP=$(find build-device/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d -print -quit)
+          ENGINE=$(find "$GITHUB_WORKSPACE/garage-source/ios_port/derived-device/Build/Products/Release-iphoneos" -maxdepth 1 -name '*.app' -type d -print -quit)
+          bash "$GITHUB_WORKSPACE/unified/tools/copy_runtime.sh" "$ENGINE" "$APP"
+          EXEC=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist")
+          test "$(xcrun lipo -archs "$APP/$EXEC")" = "arm64"
+          test "$(xcrun lipo -archs "$APP/Frameworks/Python.framework/Python")" = "arm64"
+          mkdir -p Payload
+          ditto "$APP" "Payload/$(basename "$APP")"
+          ditto -c -k --keepParent Payload MAZEN-ST-Unified-Preview1.ipa
+          unzip -tq MAZEN-ST-Unified-Preview1.ipa
+          shasum -a 256 MAZEN-ST-Unified-Preview1.ipa > MAZEN-ST-Unified-Preview1.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MAZEN-ST-Unified-Preview1
+          path: |
+            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview1.ipa
+            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview1.sha256
+          if-no-files-found: error
+      - name: Launch unified app on iPhone simulator and verify editor commit
+        working-directory: source/GarlicTransfer-main/ios
+        timeout-minutes: 14
+        run: |
+          set -euo pipefail
+          mkdir -p simulator-report
+          UDID=$(xcrun simctl list devices available -j | python -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in sorted(d,reverse=True) if "iOS" in k for x in d[k] if x["name"].startswith("iPhone") and x["isAvailable"]))')
+          xcodebuild -project GarlicTransferIOS.xcodeproj -scheme GarlicTransferIOS -configuration Debug -sdk iphonesimulator -destination "id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build > simulator-report/build.log 2>&1
+          APP=$(find build-sim/Build/Products/Debug-iphonesimulator -maxdepth 1 -name '*.app' -type d -print -quit)
+          ENGINE=$(find "$GITHUB_WORKSPACE/garage-source/ios_port/derived-sim/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name '*.app' -type d -print -quit)
+          bash "$GITHUB_WORKSPACE/unified/tools/copy_runtime.sh" "$ENGINE" "$APP"
+          GARAGE="$GITHUB_WORKSPACE/garage-source"
+          mkdir -p /tmp/mazen-fixture
+          PYTHONPATH="$GARAGE/engine:$GARAGE/vendor:$GARAGE/tests" python "$GARAGE/ios_port/tests/make_simulator_fixtures.py" /tmp/mazen-fixture
+          cp /tmp/mazen-fixture/simulator_fixture.bin "$APP/SARC0007"
+          codesign --force --deep --sign - "$APP"
+          BUNDLE=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          CONTAINER=$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)
+          MARKER="$CONTAINER/Library/Application Support/MAZEN-Smart-Saves/unified-smoke.txt"
+          xcrun simctl launch --stdout="$PWD/simulator-report/stdout.log" --stderr="$PWD/simulator-report/stderr.log" "$UDID" "$BUNDLE" --mazen-unified-smoke
+          for i in $(seq 1 180); do
+            if [ -f "$MARKER" ]; then break; fi
+            sleep 2
+          done
+          xcrun simctl io "$UDID" screenshot simulator-report/editor.png || true
+          if [ -f "$MARKER" ]; then cat "$MARKER" | tee simulator-report/result.txt; fi
+          test -f "$MARKER"
+          grep -q '^PASS:' "$MARKER"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Unified-simulator-report
+          path: source/GarlicTransfer-main/ios/simulator-report/
+          if-no-files-found: warn

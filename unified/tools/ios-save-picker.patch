@@ -1,0 +1,37 @@
+--- a/App/LocalSaveZIPPicker.swift
++++ b/App/LocalSaveZIPPicker.swift
+@@ -23,7 +23,7 @@
+             List {
+                 if let error {Text((privacyMode ? "Hidden in Privacy mode" : error)).foregroundStyle(.secondary)}
+                 if entries.isEmpty && error==nil {
+-                    ContentUnavailableView("No local ZIPs",systemImage:"archivebox",description:Text("Place a ZIP in Files → On My iPhone → GarlicTransfer → Imports or Exports."))
++                    ContentUnavailableView("No local ZIPs",systemImage:"archivebox",description:Text("Place a ZIP in Files → MAZEN ST → Imports or Exports."))
+                 }
+                 ForEach(["Exports","Imports"],id:\.self){folder in
+                     let files=entries.filter{$0.folder==folder}
+@@ -35,12 +35,14 @@
+                                     else {selection.insert(entry.url)}
+                                 } label:{
+                                     HStack {
+-                                        Image(systemName:selection.contains(entry.url) ? "checkmark.circle.fill" : "circle")
++                                        Image(systemName:selection.contains(entry.url) ? "checkmark.circle.fill" : "circle").accessibilityHidden(true)
+                                         VStack(alignment:.leading,spacing:3) {
+                                             Text(entry.url.lastPathComponent).foregroundStyle(.primary)
+                                             Text(ByteCountFormatter.string(fromByteCount:Int64(entry.size),countStyle:.file)).font(.caption).foregroundStyle(.secondary)
+                                         }
+                                     }
++                                    .frame(maxWidth:.infinity,minHeight:44,alignment:.leading)
++                                    .contentShape(Rectangle())
+                                 }.accessibilityAddTraits(selection.contains(entry.url) ? .isSelected : [])
+                             }
+                         }
+@@ -59,6 +61,9 @@
+                 ToolbarItem(placement:.confirmationAction){
+                     Button("Import (\(selection.count))") {
+                         guard !finished else{return}
++                        let requested=selection
++                        load()
++                        guard error==nil,selection==requested else{return}
+                         finished=true
+                         onPick(entries.map(\.url).filter{selection.contains($0)})
+                     }.disabled(selection.isEmpty || finished)
