@@ -36,7 +36,7 @@ jobs:
             PYTHONPATH=garage-source/tests python unified/tests/mazen_smart_http.py garage-source/ios_port/src/garagemobile/upstream --browser
           fi
   ios:
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
@@ -49,6 +49,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Prepare pinned native sources and dependencies
+        timeout-minutes: 12
         run: |
           set -euo pipefail
           unzip -q MAZEN-ST-Source.zip -d source
@@ -57,7 +58,12 @@ jobs:
           python -m pip install 'briefcase==0.3.26' 'cryptography>=41,<45' 'psutil>=7,<8' pytest
           python unified/tools/stage_garage.py garage-source
           xcodebuild -version
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          # Verified upstream universal binary avoids long Homebrew source builds.
+          curl -fL --retry 2 --max-time 120 https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"
+          echo "a2e905fb68446e9bb4008cdfe2e13e3f176d0cbcca828b71770f8e53fca91b73  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
       - name: Original transfer and Smart Save Manager Swift tests
         working-directory: source/GarlicTransfer-main/ios
         run: swift test
