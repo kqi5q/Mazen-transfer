@@ -316,8 +316,19 @@ public actor SmartSaveManager {
         defer { try? fm.removeItem(at: stage) }
         let v = try url.resourceValues(forKeys: Self.resourceKeys)
         guard v.isSymbolicLink != true else { throw Self.invalid("Cannot import symbolic links.") }
-        let kind: SmartSaveArchive.SourceKind = v.isDirectory == true ? .directory : (url.pathExtension.lowercased() == "zip" ? .zip : .looseSave)
         guard v.isDirectory == true || v.isRegularFile == true else { throw Self.invalid("Unsupported import input.") }
+        let kind: SmartSaveArchive.SourceKind
+        if v.isDirectory == true { kind = .directory }
+        else if url.pathExtension.lowercased() == "zip" { kind = .zip }
+        else {
+            // Some Files providers return a name with no ZIP extension.
+            // Detect the archive signature without renaming or weakening ZIP checks.
+            let handle=try FileHandle(forReadingFrom:url)
+            defer {try? handle.close()}
+            let magic=try handle.read(upToCount:4) ?? Data()
+            kind=magic.elementsEqual([0x50,0x4b,0x03,0x04]) ? .zip : .looseSave
+        }
+
         let now = Date(), date = v.contentModificationDate ?? now
         var files = [FileRecord](), dirs = [String](), total = 0
         var originalZIPHash: String?

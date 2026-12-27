@@ -129,6 +129,7 @@ private struct ActiveGarage: Codable {
 @MainActor final class UnifiedLibraryModel: ObservableObject {
     @Published var archives: [SmartSaveArchive] = []
     @Published var message = ""
+    @Published var importNotice: String?
     @Published var busy = false
     @Published var editorURL: URL?
     @Published var showEditor=false
@@ -166,14 +167,28 @@ private struct ActiveGarage: Codable {
         catch {message = error.localizedDescription}
     }
     func importURLs(_ urls: [URL], source: UUID? = nil) async {
-        guard !busy else {return}; busy=true; defer {busy=false}
+        guard !busy else {importNotice="هناك عملية جارية، جرب بعد انتهائها.";return}
+        guard !urls.isEmpty else {importNotice="لم يتم اختيار أي ملف.";return}
+        busy=true; defer {busy=false}
+        message="جاري قراءة \(urls.count) ملف/مجلد…"
         do {
-            if let source, sources.values.contains(source.uuidString) { message="هذه النتيجة موجودة في تخزيناتي."; return }
+            if let source, sources.values.contains(source.uuidString) { message="هذه النتيجة موجودة في تخزيناتي.";importNotice=message;return }
             let imported = try await getManager().importFiles(urls)
             if let source, imported.count==1 {sources[imported[0].id.uuidString]=source.uuidString}
-            message="تم استيراد \(imported.count) ملف/مجلد. الأصول محفوظة."
+            // Publish the results returned by the transaction immediately, even
+            // if a separate, older archive prevents a complete list refresh.
+            let ids=Set(imported.map(\.id))
+            archives=imported+archives.filter{!ids.contains($0.id)}
+            let files=imported.reduce(0){$0+$1.fileCount}
+            let slots=imported.flatMap(\.slots).filter{$0.supported && $0.name.hasPrefix("SARC")}.count
+            message="تم استيراد \(imported.count) ملف/مجلد • \(files) ملف داخلي • \(slots) تخزينة SARC. الأصول محفوظة."
+            if slots==0 {message += " لا توجد تخزينة SARC مفكوكة مدعومة؛ تحقق من صيغة الملف."}
+            importNotice=message
             await reload()
-        } catch {message=error.localizedDescription}
+        } catch {
+            message="تعذّر الاستيراد: "+error.localizedDescription
+            importNotice=message
+        }
     }
     func isImported(_ source: UUID) -> Bool {sources.values.contains(source.uuidString)}
     func sourceID(_ archive: SmartSaveArchive) -> UUID? {sources[archive.id.uuidString].flatMap(UUID.init(uuidString:))}
@@ -289,6 +304,7 @@ private struct ActiveGarage: Codable {
         let marker=root.appendingPathComponent("unified-smoke.txt")
         do {
             await importURLs([fixture])
+            importNotice=nil
             guard let archive=archives.last(where:{$0.name=="SARC0007"}), let slot=archive.slots.first else {throw UnifiedFailure(message:"no imported fixture")}
             await edit(slot)
             guard showEditor else {throw UnifiedFailure(message:"editor open failed: "+message)}
@@ -347,18 +363,77 @@ private struct ActiveGarage: Codable {
     }
 }
 
+private enum UnifiedImportMode:String,Identifiable {
+    case file,folder,local
+    var id:String {rawValue}
+}
+private struct UnifiedDocumentPicker:UIViewControllerRepresentable {
+    let folder:Bool
+    let selected:([URL])->Void
+    let canceled:()->Void
+    func makeCoordinator()->Coordinator {Coordinator(self)}
+    func makeUIViewController(context:Context)->UIDocumentPickerViewController {
+        let picker=UIDocumentPickerViewController(forOpeningContentTypes:folder ? [.folder] : [.zip,.data],asCopy:!folder)
+        // The multi-select Open/Add confirmation path can stall inside iOS/LiveContainer.
+        // One provider URL at a time, copied by the system; local batch selection is separate.
+        picker.allowsMultipleSelection=false
+        picker.delegate=context.coordinator
+        let imports=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("Imports",isDirectory:true)
+        try? FileManager.default.createDirectory(at:imports,withIntermediateDirectories:true)
+        picker.directoryURL=imports
+        return picker
+    }
+    func updateUIViewController(_ controller:UIDocumentPickerViewController,context:Context) {context.coordinator.owner=self}
+    final class Coordinator:NSObject,UIDocumentPickerDelegate {
+        var owner:UnifiedDocumentPicker
+        private var finished=false
+        init(_ owner:UnifiedDocumentPicker){self.owner=owner}
+        func documentPicker(_ controller:UIDocumentPickerViewController,didPickDocumentsAt urls:[URL]) {
+            guard !finished else{return};finished=true
+            if urls.isEmpty {owner.canceled()} else {owner.selected(urls)}
+        }
+        func documentPickerWasCancelled(_ controller:UIDocumentPickerViewController) {
+            guard !finished else{return};finished=true;owner.canceled()
+        }
+    }
+}
 @MainActor struct UnifiedLibraryView: View {
     @ObservedObject var model: Model
     @StateObject private var library=UnifiedLibraryModel()
-    @State private var picker=false
+    @State private var picker:UnifiedImportMode?
+    private struct PendingImport {let urls:[URL];let scoped:[URL]}
+    @State private var pendingImport:PendingImport?
     @State private var share: UnifiedExport?
     @State private var chosen: Set<UUID> = []
     @Environment(\.locale) private var locale
     private func l(_ ar:String,_ en:String)->String {locale.language.languageCode?.identifier=="ar" ? ar : en}
+    private func finishPick(_ urls:[URL]) {
+        guard pendingImport == nil else{return}
+        let scoped=urls.filter{$0.startAccessingSecurityScopedResource()}
+        pendingImport=PendingImport(urls:urls,scoped:scoped)
+        picker=nil
+    }
+    private func importAfterDismissal() {
+        guard let pending=pendingImport else{return}
+        pendingImport=nil
+        Task {
+            defer{pending.scoped.forEach{$0.stopAccessingSecurityScopedResource()}}
+            // Keep provider access through dismissal, then run import after
+            // the picker actually closes so progress/result can present.
+            await library.importURLs(pending.urls)
+        }
+    }
+
     var body: some View {
         List {
             Section(l("مدير التخزينات الذكي","Smart Save Manager")) {
-                Button {picker=true} label:{Label(l("استيراد ZIP أو تخزينات","Import ZIP or saves"),systemImage:"doc.badge.plus")}
+                Button {picker = .file} label:{Label(l("استيراد ZIP أو تخزينات","Import ZIP or saves"),systemImage:"doc.badge.plus")}
+                    .accessibilityIdentifier("unified-import-file")
+                Button {picker = .folder} label:{Label(l("استيراد مجلد","Import folder"),systemImage:"folder.badge.plus")}
+                    .accessibilityIdentifier("unified-import-folder")
+                Button {picker = .local} label:{Label(l("اختيار ZIP من مجلد التطبيق (دفعة واحدة)","Import local ZIPs (batch)"),systemImage:"archivebox")}
+                    .accessibilityIdentifier("unified-import-local")
+                Text(l("إذا لم يستجب اختيار الملفات، ضع ZIP في Files ← على الـiPhone ← MAZEN-ST ← Imports، ثم استخدم اختيار ZIP المحلي.","If Files does not respond, copy ZIPs to Files → On My iPhone → MAZEN-ST → Imports and use local ZIP import.")).font(.caption).foregroundStyle(.secondary)
                 Button {Task{await library.standalone()}} label:{Label(l("فتح Save Garage بشكل مستقل","Open standalone Save Garage"),systemImage:"gamecontroller")}
                 if library.hasActive {Button {Task{await library.resumeEditor()}} label:{Label(l("متابعة التخزينة الحالية","Resume current save"),systemImage:"arrow.uturn.forward")}}
                 if !chosen.isEmpty {
@@ -410,6 +485,7 @@ private struct ActiveGarage: Codable {
                                 Text(ByteCountFormatter.string(fromByteCount:Int64(slot.byteSize),countStyle:.file)+" • "+slot.modifiedAt.formatted(date:.abbreviated,time:.shortened)).font(.caption2)
                             }
                         }.disabled(!slot.supported || !slot.name.hasPrefix("SARC"))
+                          .accessibilityIdentifier("unified-slot-"+slot.name)
                     }
                     if !archive.changedPaths.isEmpty {
                         DisclosureGroup(l("الملفات المعدلة","Changed files")) {
@@ -436,19 +512,28 @@ private struct ActiveGarage: Codable {
             }
         }
         .navigationTitle(l("تخزيناتي","My saves"))
-        .fileImporter(isPresented:$picker,allowedContentTypes:[.zip,.folder,.data],allowsMultipleSelection:true) {result in
-            switch result {
-            case .success(let urls):
-                let access=urls.filter{$0.startAccessingSecurityScopedResource()}
-                Task {defer{access.forEach{$0.stopAccessingSecurityScopedResource()}};await library.importURLs(urls)}
-            case .failure(let error): library.message=error.localizedDescription
+        .sheet(item:$picker,onDismiss:importAfterDismissal) { mode in
+            if mode == .local {
+                LocalSaveZIPPicker(operation:.encrypt,onPick:{urls in finishPick(urls)},onCancel:{picker=nil})
+            } else {
+                UnifiedDocumentPicker(folder:mode == .folder,selected:{urls in finishPick(urls)},canceled:{picker=nil})
             }
         }
+        .alert(l("نتيجة الاستيراد","Import result"),isPresented:Binding(get:{library.importNotice != nil},set:{if !$0 {library.importNotice=nil}})) {
+            Button(l("تم","OK"),role:.cancel){library.importNotice=nil}
+        } message:{Text(library.importNotice ?? "")}
         .disabled(library.busy)
         .task {
             await library.reload()
             #if targetEnvironment(simulator)
-            await library.simulatorSmoke()
+            if ProcessInfo.processInfo.arguments.contains("--mazen-import-ui-test") {
+                if let fixture=Bundle.main.resourceURL?.appendingPathComponent("ImportFixture.zip"),FileManager.default.fileExists(atPath:fixture.path) {
+                    let folder=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("Imports",isDirectory:true)
+                    try? FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+                    let target=folder.appendingPathComponent("ImportFixture.zip")
+                    if !FileManager.default.fileExists(atPath:target.path) {try? FileManager.default.copyItem(at:fixture,to:target)}
+                }
+            } else {await library.simulatorSmoke()}
             #endif
         }
         .refreshable {await library.reload()}

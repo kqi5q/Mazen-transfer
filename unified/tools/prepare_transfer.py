@@ -37,7 +37,7 @@ rep('    func importTarget(for op:GarlicCore.Operation)throws->String {','''    
     }
     func importTarget(for op:GarlicCore.Operation)throws->String {''')
 rep('case home, saves, activity, settings','case home, saves, smart, activity, settings')
-rep('private var tab: MobileTab = .home','private var tab: MobileTab = ProcessInfo.processInfo.arguments.contains("--mazen-unified-smoke") ? .smart : .home')
+rep('private var tab: MobileTab = .home','private var tab: MobileTab = (ProcessInfo.processInfo.arguments.contains("--mazen-unified-smoke") || ProcessInfo.processInfo.arguments.contains("--mazen-import-ui-test")) ? .smart : .home')
 rep('            NavigationStack { saves }.tabItem { Label("Saves",systemImage:"folder") }.tag(MobileTab.saves)','''            NavigationStack { saves }.tabItem { Label("Saves",systemImage:"folder") }.tag(MobileTab.saves)
             NavigationStack { UnifiedLibraryView(model:model) }.tabItem { Label(model.uiLocale.language.languageCode?.identifier=="ar" ? "تخزيناتي" : "My saves",systemImage:"gamecontroller") }.tag(MobileTab.smart)''')
 rep('    func pairConsole() {','''    var selectedIsPaired:Bool {
@@ -78,8 +78,17 @@ p.write_text(n.replace(anchor,anchor+'''
 p=root/'App/Resources/ar.lproj/Localizable.strings'
 with p.open('a') as f:
  f.write('\n"Re-Pair PS5" = "إعادة اقتران PS5";\n"Forget Pairing" = "نسيان الاقتران";\n"Forget the selected PS5 pairing on this iPhone?" = "نسيان اقتران جهاز PS5 المحدد على هذا الآيفون؟";\n"Pairing forgotten on this iPhone. Pair PS5 again before transfer." = "تم نسيان الاقتران على هذا الآيفون. أعد الاقتران قبل النقل.";\n')
+p=root/'App/LocalSaveZIPPicker.swift'
+n=p.read_text()
+a='.accessibilityAddTraits(selection.contains(entry.url) ? .isSelected : [])'
+assert n.count(a)==1
+n=n.replace(a,a+'.accessibilityIdentifier("local-zip-"+entry.url.lastPathComponent)')
+a='}.disabled(selection.isEmpty || finished)'
+assert n.count(a)==1
+n=n.replace(a,a+'.accessibilityIdentifier("local-zip-confirm")')
+p.write_text(n)
 p=root/'project.yml'
-s=p.read_text().replace('        CFBundleDisplayName: MAZEN ST','        CFBundleDisplayName: MAZEN-ST').replace('        INFOPLIST_KEY_CFBundleDisplayName: MAZEN ST','        INFOPLIST_KEY_CFBundleDisplayName: MAZEN-ST').replace('PRODUCT_BUNDLE_IDENTIFIER: dev.mazenst.ios','PRODUCT_BUNDLE_IDENTIFIER: dev.mazenst.ios.unifiedpreview').replace('MARKETING_VERSION: 0.4.100','MARKETING_VERSION: 0.5.0').replace('CURRENT_PROJECT_VERSION: 113','CURRENT_PROJECT_VERSION: 114').replace('        UILaunchScreen: {}','''        UILaunchScreen: {}
+s=p.read_text().replace('        CFBundleDisplayName: MAZEN ST','        CFBundleDisplayName: MAZEN-ST').replace('        INFOPLIST_KEY_CFBundleDisplayName: MAZEN ST','        INFOPLIST_KEY_CFBundleDisplayName: MAZEN-ST').replace('PRODUCT_BUNDLE_IDENTIFIER: dev.mazenst.ios','PRODUCT_BUNDLE_IDENTIFIER: dev.mazenst.ios.unifiedpreview').replace('MARKETING_VERSION: 0.4.100','MARKETING_VERSION: 0.5.1').replace('CURRENT_PROJECT_VERSION: 113','CURRENT_PROJECT_VERSION: 115').replace('        UILaunchScreen: {}','''        UILaunchScreen: {}
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
           NSExceptionDomains:
@@ -91,4 +100,24 @@ s=p.read_text().replace('        CFBundleDisplayName: MAZEN ST','        CFBundl
         SWIFT_OBJC_BRIDGING_HEADER: App/MazenGarageBridge.h
         HEADER_SEARCH_PATHS: "$(BUILT_PRODUCTS_DIR)/Python.framework/Headers $(inherited)"
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks" """)
+p.write_text(s)
+# Test target is not included in the device IPA.
+assert s.count("schemes:")==1
+s=s.replace("schemes:", """  UnifiedImportUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: GarlicTransferIOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.mazenst.ios.unifiedpreview.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: '5.0'
+schemes:""")
+s += """
+    test:
+      targets:
+        - UnifiedImportUITests
+"""
 p.write_text(s)

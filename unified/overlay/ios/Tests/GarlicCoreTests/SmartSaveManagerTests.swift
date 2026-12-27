@@ -42,6 +42,19 @@ final class SmartSaveManagerTests: XCTestCase {
         return result
     }
 
+    func testProviderZIPWithoutFilenameExtension() async throws {
+        let tmp=try scratch()
+        defer{try? FileManager.default.removeItem(at:tmp)}
+        let manager=try SmartSaveManager(root:tmp.appendingPathComponent("store"))
+        let url=tmp.appendingPathComponent("ProviderFile")
+        let original=try writeZIP([("sdimg_SAVEDATASARC0007/SARC0007",jsav(7)),("other/Player",Data([7]))],to:url)
+        let archives=try await manager.importFiles([url])
+        XCTAssertEqual(archives.count,1)
+        XCTAssertEqual(archives[0].kind,.zip)
+        XCTAssertEqual(archives[0].slots.first?.name,"SARC0007")
+        XCTAssertEqual(archives[0].fileCount,2)
+        XCTAssertEqual(try Data(contentsOf:url),original)
+    }
     func testSixArchivesThirtyThreeFilesAndExactTargetReplacement() async throws {
         let tmp = try scratch()
         defer { try? FileManager.default.removeItem(at: tmp) }

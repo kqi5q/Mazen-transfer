@@ -37,7 +37,7 @@ jobs:
           fi
   ios:
     runs-on: macos-26-intel
-    timeout-minutes: 55
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -57,7 +57,7 @@ jobs:
           python -m pip install 'briefcase==0.3.26' 'cryptography>=41,<45' 'psutil>=7,<8' pytest
           python unified/tools/stage_garage.py garage-source
           xcodebuild -version
-          brew install xcodegen
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
       - name: Original transfer and Smart Save Manager Swift tests
         working-directory: source/GarlicTransfer-main/ios
         run: swift test
@@ -112,15 +112,15 @@ jobs:
           test "$(xcrun lipo -archs "$APP/Frameworks/Python.framework/Python")" = "arm64"
           mkdir -p Payload
           ditto "$APP" "Payload/$(basename "$APP")"
-          ditto -c -k --keepParent Payload MAZEN-ST-Unified-Preview1.ipa
-          unzip -tq MAZEN-ST-Unified-Preview1.ipa
-          shasum -a 256 MAZEN-ST-Unified-Preview1.ipa > MAZEN-ST-Unified-Preview1.sha256
+          ditto -c -k --keepParent Payload MAZEN-ST-Unified-Preview2.ipa
+          unzip -tq MAZEN-ST-Unified-Preview2.ipa
+          shasum -a 256 MAZEN-ST-Unified-Preview2.ipa > MAZEN-ST-Unified-Preview2.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: MAZEN-ST-Unified-Preview1
+          name: MAZEN-ST-Unified-Preview2
           path: |
-            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview1.ipa
-            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview1.sha256
+            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview2.ipa
+            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview2.sha256
           if-no-files-found: error
       - name: Launch unified app on iPhone simulator and verify editor commit
         working-directory: source/GarlicTransfer-main/ios
@@ -129,7 +129,7 @@ jobs:
           set -euo pipefail
           mkdir -p simulator-report
           UDID=$(xcrun simctl list devices available -j | python -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in sorted(d,reverse=True) if "iOS" in k for x in d[k] if x["name"].startswith("iPhone") and x["isAvailable"]))')
-          xcodebuild -project GarlicTransferIOS.xcodeproj -scheme GarlicTransferIOS -configuration Debug -sdk iphonesimulator -destination "id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build > simulator-report/build.log 2>&1
+          xcodebuild -project GarlicTransferIOS.xcodeproj -scheme GarlicTransferIOS -configuration Debug -sdk iphonesimulator -destination "id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build-for-testing > simulator-report/build.log 2>&1
           APP=$(find build-sim/Build/Products/Debug-iphonesimulator -maxdepth 1 -name '*.app' -type d -print -quit)
           ENGINE=$(find "$GITHUB_WORKSPACE/garage-source/ios_port/derived-sim/Build/Products/Debug-iphonesimulator" -maxdepth 1 -name '*.app' -type d -print -quit)
           bash "$GITHUB_WORKSPACE/unified/tools/copy_runtime.sh" "$ENGINE" "$APP"
@@ -137,6 +137,7 @@ jobs:
           mkdir -p /tmp/mazen-fixture
           PYTHONPATH="$GARAGE/engine:$GARAGE/vendor:$GARAGE/tests" python "$GARAGE/ios_port/tests/make_simulator_fixtures.py" /tmp/mazen-fixture
           cp /tmp/mazen-fixture/simulator_fixture.bin "$APP/SARC0007"
+          python "$GITHUB_WORKSPACE/unified/tests/make_import_fixtures.py" "$APP" /tmp/mazen-fixture/simulator_fixture.bin
           codesign --force --deep --sign - "$APP"
           BUNDLE=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")
           xcrun simctl boot "$UDID" || true
@@ -153,6 +154,15 @@ jobs:
           if [ -f "$MARKER" ]; then cat "$MARKER" | tee simulator-report/result.txt; fi
           test -f "$MARKER"
           grep -q '^PASS:' "$MARKER"
+      - name: Test actual local ZIP and single document picker
+        working-directory: source/GarlicTransfer-main/ios
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices booted -j | python -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in d for x in d[k] if x["name"].startswith("iPhone") and x["state"]=="Booted"))')
+          xcrun simctl terminate "$UDID" dev.mazenst.ios.unifiedpreview || true
+          # The UI test fixture was staged in this exact simulator app after build-for-testing.
+          xcodebuild -project GarlicTransferIOS.xcodeproj -scheme GarlicTransferIOS -configuration Debug -destination "id=$UDID" -derivedDataPath build-sim -parallel-testing-enabled NO -resultBundlePath "$PWD/simulator-report/import-picker.xcresult" CODE_SIGNING_ALLOWED=NO test-without-building > simulator-report/import-picker.log 2>&1 || { tail -100 simulator-report/import-picker.log; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
