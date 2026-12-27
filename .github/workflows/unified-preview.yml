@@ -37,7 +37,7 @@ jobs:
             PYTHONPATH=garage-source/tests python unified/tests/mazen_smart_http.py garage-source/ios_port/src/garagemobile/upstream --browser
           fi
   ios:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
@@ -53,6 +53,8 @@ jobs:
         timeout-minutes: 12
         run: |
           set -euo pipefail
+          sudo xcode-select --switch /Applications/Xcode_26.3.app/Contents/Developer
+          xcodebuild -version
           unzip -q MAZEN-ST-Source.zip -d source
           patch --batch --forward -d source/GarlicTransfer-main/ios -p1 < unified/tools/ios-save-picker.patch
           python unified/tools/prepare_transfer.py source/GarlicTransfer-main/ios
