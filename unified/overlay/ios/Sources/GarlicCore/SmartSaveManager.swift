@@ -682,3 +682,300 @@ public actor SmartSaveManager {
         return target
     }
 }
+
+// MARK: Smart Save Doctor (read-only, never queues or authenticates)
+extension SmartSaveManager {
+    /// Diagnose the current committed revision, using the exact validators
+    /// already used by export and encryption. This never writes a manifest,
+    /// publishes an archive, calls a network service or changes pairing.
+    public func inspectSave(_ archiveID: UUID, expectedRevision: Int? = nil) throws -> SmartSaveDoctorReport {
+        var checks = [SmartSaveDoctorCheck]()
+        var revision: Int?, fileCount = 0, sarcCount = 0, rootCount = 0, ownerCount = 0
+        var editOK = false, exportOK = false, queueOK = false
+        func add(_ id: String, _ title: String, _ status: SmartSaveDoctorStatus,
+                 _ detail: String, _ action: String? = nil) {
+            checks.append(.init(id: id, title: title, status: status, detail: detail, action: action))
+        }
+        func report() -> SmartSaveDoctorReport {
+            SmartSaveDoctorReport(archiveID: archiveID, revision: revision, fileCount: fileCount,
+                supportedSARCCount: sarcCount, saveRootCount: rootCount, ownerCount: ownerCount,
+                canEdit: editOK, canExport: exportOK, canQueueEncryption: queueOK, checks: checks)
+        }
+        // Relative names aid diagnosis but can contain an account-ID segment.
+        // Show bounded sanitized path excerpts rather than Foundation errors,
+        // absolute directories, owner values, or arbitrarily long filenames.
+        func paths(_ values: [String]) -> String {
+            let prefix = values.sorted().prefix(3).map { value -> String in
+                let safe = value.replacingOccurrences(of: #"(?i)[0-9a-f]{16,}"#,
+                    with: "[معرّف مخفي]", options: .regularExpression)
+                    .components(separatedBy: .controlCharacters).joined()
+                return String(safe.prefix(140))
+            }.joined(separator: "، ")
+            return prefix + (values.count > 3 ? " (+\(values.count - 3))" : "")
+        }
+
+        try Task.checkCancellation()
+        if isTrashed(archiveID) {
+            add("revision", "النسخة المحفوظة", .blocked, "التخزينة في سلة المحذوفات.", "استرجعها إلى تخزيناتي أولاً.")
+            return report()
+        }
+        let m: Manifest
+        do {
+            m = try current(archiveID)
+            revision = m.revision; fileCount = m.files.count
+        } catch {
+            try Task.checkCancellation()
+            add("revision", "النسخة المحفوظة", .blocked, "تعذّر قراءة هوية النسخة الحالية.", "لا تحذف الأصل. استورد ZIP الأصلي مجددًا أو استرجع نسخة احتياطية سليمة.")
+            return report()
+        }
+        let fresh = expectedRevision == nil || expectedRevision == m.revision
+        if fresh {
+            add("revision", "النسخة المحفوظة", .passed, "النسخة المحلية رقم \(m.revision)؛ عدد الملفات \(m.files.count).")
+        } else {
+            add("revision", "النسخة المحفوظة", .blocked,
+                "تغيّرت النسخة إلى رقم \(m.revision) منذ فتح القائمة.", "حدّث القائمة واختر التخزينة ثم أعد الفحص.")
+        }
+        let dir = folder(m.id)
+
+        // The revision manifest must preserve the original exact paths,
+        // directory members, and all non-editable companion hashes.
+        var pathsOK = false
+        var base: Manifest?
+        var changed: [String] = []
+        do {
+            let originalManifest = try original(archiveID)
+            base = originalManifest
+            changed = try changes(m, original: originalManifest)
+            pathsOK = true
+            add("paths", "المسارات والملفات المرافقة", .passed,
+                "\(m.files.count) مسارًا مطابقًا للأصل؛ \(changed.count) ملف SARC/حفظ مدعوم تغيّر، وبصمات الملفات المرافقة مطابقة.")
+        } catch {
+            try Task.checkCancellation()
+            add("paths", "المسارات والملفات المرافقة", .blocked,
+                "بنية الملفات أو المسارات أو بصمة ملف مرافق لا تطابق الأصل.", "استرجع نسخة احتياطية سليمة أو استورد الأصل. لا تجهز التخزينة للتشفير.")
+        }
+        var historyOK = false
+        if pathsOK {
+            do {
+                let history = try backups(archiveID)
+                guard !history.isEmpty else { throw Self.invalid("Empty revision history") }
+                historyOK = true
+                add("history", "النسخ الاحتياطية", .passed, "سلسلة \(history.count) نسخة محفوظة قابلة للتحديد.")
+            } catch {
+                try Task.checkCancellation()
+                add("history", "النسخ الاحتياطية", .blocked, "سجل النسخ الاحتياطية غير مكتمل.", "احتفظ بالمصدر خارج التطبيق واستورد نسخة منه إن تعذر الاسترجاع.")
+            }
+        } else {
+            add("history", "النسخ الاحتياطية", .notChecked, "تعذر التحقق من المسارات الأصلية.")
+        }
+
+        // Read and hash every current file. Check SARC data using the real
+        // JSAV table/JSON validator, not extension or magic alone.
+        var badHashes = [String](), badSARC = [String]()
+        var total = 0, oversized = false
+        for file in m.files {
+            try Task.checkCancellation()
+            guard file.size >= 0, file.size <= Self.archiveLimit - total else {
+                oversized = true; break
+            }
+            total += file.size
+            do {
+                let bytes = try checkedData(file, in: dir)
+                if Self.isSlotPath(file.path, kind: m.kind) {
+                    let isMemory = file.path.split(separator: "/").last == "memory.dat"
+                    // A non-JSAV memory.dat is an unchanged, non-editable
+                    // companion, *not* a broken SARC.
+                    if !isMemory || file.validSave {
+                        do {
+                            try Self.validateJSAV(bytes)
+                            guard file.validSave else { throw Self.invalid("Invalid save manifest classification") }
+                            if !isMemory { sarcCount += 1 }
+                        } catch {
+                            try Task.checkCancellation()
+                            badSARC.append(file.path)
+                        }
+                    }
+                }
+            } catch {
+                try Task.checkCancellation()
+                badHashes.append(file.path)
+            }
+        }
+        let hashesOK = badHashes.isEmpty && !oversized
+        if hashesOK {
+            add("integrity", "بصمات SHA-256", .passed, "تم قراءة جميع الملفات والتحقق من \(m.files.count) بصمة SHA-256.")
+        } else if oversized {
+            add("integrity", "بصمات SHA-256", .blocked, "تجاوزت البيانات حد 128 MiB أو يوجد حجم غير صالح.", "استخدم ZIP صالحًا ضمن الحد المدعوم.")
+        } else {
+            add("integrity", "بصمات SHA-256", .blocked,
+                "تعذّر التحقق من \(badHashes.count) ملف: " + paths(badHashes),
+                "استرجع نسخة سليمة أو أعد استيراد الأصل. لم يُعدّل أي ملف.")
+        }
+        let structuralOK = hashesOK && badSARC.isEmpty
+        if !badSARC.isEmpty {
+            add("sarc", "بنية تخزينات GTA VI", .blocked,
+                "\(badSARC.count) ملف SARC/حفظ لا يطابق بنية JSAV المدعومة: " + paths(badSARC),
+                "استورد نسخة مفكوكة سليمة. قد تكون البيانات مشفّرة أو بصيغة غير مدعومة.")
+        } else if !hashesOK {
+            add("sarc", "بنية تخزينات GTA VI", .notChecked, "تعذر فحص كل التخزينات بسبب مشكلة في البصمات أو الحجم.")
+        } else if sarcCount > 0 {
+            add("sarc", "بنية تخزينات GTA VI", .passed, "تمت قراءة بنية \(sarcCount) تخزينة SARC وأقسام JSON. لا يضمن ذلك مظهر العناصر داخل اللعبة.")
+        } else {
+            add("sarc", "بنية تخزينات GTA VI", .warning, "لا توجد تخزينة SARC مدعومة للتحرير. قد يكون الملف نسخة بيانات مرافقة أو حفظًا من نوع آخر.", "يمكن الاحتفاظ به ضمن الحزمة الأصلية؛ استورد تخزين SARC مفكوكًا للتحرير.")
+        }
+
+        // Verify the original changed-file objects (unchanged hashes were
+        // already read above) and, for ZIP imports, the original ZIP itself.
+        // Merely having an original manifest is not proof its bytes survive.
+        var originalOK = false
+        if pathsOK, hashesOK, let base {
+            do {
+                let edited = Set(changed)
+                for file in base.files where edited.contains(file.path) {
+                    _ = try checkedData(file, in: dir)
+                }
+                if m.kind == .zip {
+                    let url = dir.appendingPathComponent("original.zip")
+                    let v = try url.resourceValues(forKeys: Self.resourceKeys)
+                    guard v.isRegularFile == true, v.isSymbolicLink != true,
+                          let n = v.fileSize, n > 0, n <= Self.archiveLimit,
+                          let expected = base.originalZIPHash else { throw Self.invalid("Missing original ZIP") }
+                    let data = try Data(contentsOf: url, options: .mappedIfSafe)
+                    guard data.count == n, Self.sha256(data) == expected else { throw Self.invalid("Original ZIP verification failed") }
+                }
+                originalOK = true
+                add("original", "سلامة النسخة الأصلية", .passed, "بصمات الأصل والملفات التي تغيرت محفوظة؛ لم يُعدّل المصدر.")
+            } catch {
+                try Task.checkCancellation()
+                add("original", "سلامة النسخة الأصلية", .blocked,
+                    "تعذّر التحقق من النسخة الأصلية الكاملة.", "لا تحذف المصدر من تطبيق الملفات. استورد الأصل قبل إعادة التشفير.")
+            }
+        } else {
+            add("original", "سلامة النسخة الأصلية", .notChecked, "تعذر التحقق من المسارات أو بصمات الملفات الحالية.")
+        }
+
+        // Determine exact missing companion metadata by save-root, without
+        // modifying an owner ID or creating synthetic metadata.
+        var metadataOK = false
+        if m.kind == .looseSave {
+            add("metadata", "اكتمال بيانات PS5", .blocked, "هذه تخزينة مفردة وليست حزمة PS5 كاملة.",
+                "للإرجاع إلى PS5، استورد ZIP المفكوك الكامل المحتوي على التخزينة وبياناتها المرافقة.")
+            add("owner", "المالك الأصلي", .notChecked, "لا توجد بيانات param.sfo كاملة في ملف SARC المفرد.")
+        } else if !pathsOK || !hashesOK {
+            add("metadata", "اكتمال بيانات PS5", .notChecked, "أصلح مشكلة المسارات أو البصمات أولاً.")
+            add("owner", "المالك الأصلي", .notChecked, "لم يكتمل التحقق من الحزمة.")
+        } else {
+            let files = Dictionary(uniqueKeysWithValues: m.files.map { ($0.path, $0) })
+            let suffix = "sce_sys/param.sfo"
+            let roots = files.keys.filter { $0 == suffix || $0.hasSuffix("/" + suffix) }
+                .map { String($0.dropLast(suffix.count)) }.sorted()
+            rootCount = roots.count
+            var missing = [String]()
+            for parent in roots {
+                if let key = files[parent + "sce_sys/keystone"], key.size > 0 {} else { missing.append(parent + "sce_sys/keystone") }
+                if let chives = files[parent + "chives.json"], chives.size > 0, chives.size <= 1024 * 1024 {} else { missing.append(parent + "chives.json") }
+            }
+            let nested = roots.contains { a in roots.contains { b in a != b && a.hasPrefix(b) } }
+            let uncovered = m.files.filter { file in !roots.contains { file.path.hasPrefix($0) } }.map(\.path)
+            if roots.isEmpty {
+                add("metadata", "اكتمال بيانات PS5", .blocked, "لم يتم العثور على sce_sys/param.sfo.",
+                    "أعد استيراد ZIP المفكوك الكامل من MAZEN-ST، لا ZIP يحتوي على SARC فقط.")
+            } else if !missing.isEmpty {
+                add("metadata", "اكتمال بيانات PS5", .blocked, "ملفات مرافقة ناقصة أو غير صالحة: " + paths(missing),
+                    "أعد فك حزمة PS5 الأصلية كاملة. لا تضف ملفات مرافقة من تخزينة مختلفة.")
+            } else if nested || !uncovered.isEmpty {
+                add("metadata", "اكتمال بيانات PS5", .blocked,
+                    nested ? "تم العثور على جذور حفظ متداخلة لا يمكن تمييزها بأمان." : "ملفات خارج جذور الحفظ: " + paths(uncovered),
+                    "استورد كل حزمة PS5 كاملة على حدة وبمساراتها الأصلية.")
+            } else {
+                // Parse JSON in each root. Check only metadata used by the
+                // existing encrypt validator, without inventing game rules.
+                var bad = [String]()
+                for parent in roots {
+                    try Task.checkCancellation()
+                    let path = parent + "chives.json"
+                    do {
+                        guard let item = files[path],
+                            (try JSONSerialization.jsonObject(with: checkedData(item, in: dir))) is [String: Any] else {
+                            throw Self.invalid("Invalid chives metadata")
+                        }
+                    } catch {
+                        try Task.checkCancellation()
+                        bad.append(path)
+                    }
+                }
+                if bad.isEmpty {
+                    metadataOK = true
+                    add("metadata", "اكتمال بيانات PS5", .passed,
+                        "تم العثور على \(rootCount) جذر حفظ مكتمل مع chives.json وsce_sys/param.sfo وsce_sys/keystone.")
+                } else {
+                    add("metadata", "اكتمال بيانات PS5", .blocked, "تعذّرت قراءة chives.json: " + paths(bad),
+                        "استورد الحزمة المفكوكة الأصلية مجددًا. لا تستبدل بياناتها المرافقة يدويًا.")
+                }
+            }
+            if metadataOK {
+                do {
+                    let info = try validatePS5Metadata(m)
+                    rootCount = info.slotCount; ownerCount = info.owners.count
+                    if ownerCount == 1 {
+                        add("owner", "المالك الأصلي", .passed, "بيانات الملكية قابلة للقراءة لحساب أصلي واحد. لم يُختبر الحساب عن بعد.")
+                    } else if ownerCount > 1 {
+                        add("owner", "المالك الأصلي", .warning,
+                            "تم العثور على \(ownerCount) مالكًا أصليًا مختلفًا. لا تُعرض المعرفات هنا.",
+                            "راجع الحساب المستهدف لكل حزمة قبل بدء الخدمة المصادق عليها.")
+                    } else {
+                        metadataOK = false
+                        add("owner", "المالك الأصلي", .blocked, "تعذر العثور على مالك أصلي صالح.", "أعد استيراد الحزمة الأصلية.")
+                    }
+                } catch {
+                    try Task.checkCancellation()
+                    metadataOK = false
+                    add("owner", "المالك الأصلي", .blocked, "تعذّر قراءة بيانات الملكية الأصلية في param.sfo.",
+                        "أعد فك الحزمة الأصلية عبر المسار الرسمي. لا تعدّل بيانات المالك يدويًا.")
+                }
+            } else {
+                add("owner", "المالك الأصلي", .notChecked, "أصلح بيانات الحزمة أولاً.")
+            }
+        }
+
+        // Only after local integrity is established: stage actual bytes in
+        // memory using the real round-trip ZIP builder, then run the native
+        // authenticated worker's *existing local* input validation/splitter.
+        // No export, new revision, account action, or network request occurs.
+        let localHealthy = fresh && pathsOK && historyOK && hashesOK && structuralOK && originalOK
+        if localHealthy {
+            do {
+                let bytes = try archiveData(m)
+                exportOK = true
+                add("zip", "إعادة تجميع ZIP", .passed,
+                    "تم فتح ZIP التجريبي في الذاكرة؛ المسارات والبصمات وCRC مطابقة. الحجم \(bytes.count) بايت.")
+                if metadataOK && ownerCount > 0 {
+                    do {
+                        let inputs = try SaveOwner.importDecryptedArchives(bytes, limit: WorkerClient.maxInput)
+                        guard !inputs.isEmpty else { throw Self.invalid("Empty native input") }
+                        queueOK = true
+                        add("nativeInput", "جاهزية طابور التشفير محليًا", .passed,
+                            "المتحقق المحلي لمحرك MAZEN-ST قبل \(inputs.count) إدخالًا. يلزم اختيار الحساب وبدء الخدمة رسميًا.")
+                    } catch {
+                        try Task.checkCancellation()
+                        add("nativeInput", "جاهزية طابور التشفير محليًا", .blocked,
+                            "محرك MAZEN-ST يرفض صيغة الحزمة أو حدود الإدخال أو تقسيم جذور الحفظ.",
+                            "استورد كل حزمة مفكوكة مستقلة ضمن الحد المدعوم (80 MiB لإدخال العامل).")
+                    }
+                } else {
+                    add("nativeInput", "جاهزية طابور التشفير محليًا", .notChecked, "بيانات PS5 أو الملكية غير مكتملة.")
+                }
+            } catch {
+                try Task.checkCancellation()
+                add("zip", "إعادة تجميع ZIP", .blocked, "تعذّر إعادة تجميع الحزمة والتحقق من جميع البصمات والمسارات.",
+                    "تحقق من الحجم واستعد المصدر الأصلي. لم يُكتب أي ZIP أو ملف.")
+                add("nativeInput", "جاهزية طابور التشفير محليًا", .notChecked, "لا توجد حزمة ZIP سليمة لاختبارها.")
+            }
+        } else {
+            add("zip", "إعادة تجميع ZIP", .notChecked, "أصلح الموانع المحلية قبل إعادة التجميع.")
+            add("nativeInput", "جاهزية طابور التشفير محليًا", .notChecked, "لم تكتمل سلامة الحزمة.")
+        }
+        editOK = localHealthy && sarcCount > 0
+        return report()
+    }
+}

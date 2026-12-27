@@ -8,17 +8,32 @@ final class UnifiedImportUITests:XCTestCase {
         app.launchArguments=["--mazen-import-ui-test"]
         app.launch()
     }
-    private func dismissNoticeAndCheck(_ slot:String) {
-        let notice=app.alerts.firstMatch
-        XCTAssertTrue(notice.waitForExistence(timeout:45),"Import must report an outcome")
-        notice.buttons.firstMatch.tap()
-        let row=app.buttons["unified-slot-"+slot]
-        // The result is lower in the list; locate the actual row using a bounded scroll.
-        for _ in 0..<10 {
-            if row.exists {break}
-            app.swipeUp()
+    private func scrollTo(_ row:XCUIElement,direction:Bool=true) {
+        // SwiftUI List is usually exposed as collectionView on iOS 26.
+        let collection=app.collectionViews.firstMatch
+        let list=collection.exists ? collection : app.tables.firstMatch
+        for _ in 0..<12 {
+            if row.exists && row.isHittable {break}
+            if list.exists {
+                if direction {list.swipeUp()} else {list.swipeDown()}
+            } else {
+                if direction {app.swipeUp()} else {app.swipeDown()}
+            }
         }
-        XCTAssertTrue(row.waitForExistence(timeout:15),"Expected the real imported editable SARC, not only a success label.")
+    }
+    private func dismissNoticeAndCheck(_ slot:String,expectedFiles:Int?=nil) {
+        let notice=app.staticTexts["smart-import-result"]
+        XCTAssertTrue(notice.waitForExistence(timeout:45),"Import must report an inline outcome")
+        XCTAssertFalse(app.alerts.firstMatch.exists,"Import success must never present a blocking alert")
+        if let expectedFiles {XCTAssertTrue(notice.label.contains(String(expectedFiles)))}
+        let show=app.buttons["smart-show-imported"]
+        scrollTo(show)
+        XCTAssertTrue(show.exists && show.isHittable)
+        show.tap()
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        let row=app.buttons["unified-slot-"+slot]
+        scrollTo(row)
+        XCTAssertTrue(row.waitForExistence(timeout:15),"Expected a real editable SARC row")
         XCTAssertTrue(row.isEnabled)
     }
     func testLocalZIPPickerImportsCompleteArchive() {
@@ -31,7 +46,16 @@ final class UnifiedImportUITests:XCTestCase {
         let confirm=app.buttons["local-zip-confirm"]
         XCTAssertTrue(confirm.isEnabled)
         confirm.tap()
-        dismissNoticeAndCheck("SARC0008")
+        let result=app.staticTexts["smart-import-result"]
+        XCTAssertTrue(result.waitForExistence(timeout:45))
+        let done=app.buttons["smart-dismiss-result"]
+        scrollTo(done);XCTAssertTrue(done.isHittable);done.tap()
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        XCTAssertFalse(done.exists,"Done must dismiss the inline notice")
+        let imported=app.buttons["unified-slot-SARC0008"]
+        scrollTo(imported)
+        XCTAssertTrue(imported.waitForExistence(timeout:15))
+        XCTAssertTrue(imported.isEnabled)
     }
     func testSingleSystemPickerImportsZIP() {
         let button=app.buttons["unified-import-file"]
@@ -55,9 +79,9 @@ final class UnifiedImportUITests:XCTestCase {
         let entry=app.buttons["local-zip-EncryptFixture.zip"]
         XCTAssertTrue(entry.waitForExistence(timeout:20));entry.tap()
         app.buttons["local-zip-confirm"].tap()
-        dismissNoticeAndCheck("SARC0005")
+        dismissNoticeAndCheck("SARC0005",expectedFiles:33)
         let queue=app.buttons["smart-queue-EncryptFixture.zip"]
-        for _ in 0..<12 {if queue.exists && queue.isHittable {break};app.swipeUp()}
+        scrollTo(queue)
         XCTAssertTrue(queue.waitForExistence(timeout:15));queue.tap()
         let confirm=app.buttons["smart-encryption-confirm"]
         XCTAssertTrue(confirm.waitForExistence(timeout:35))
@@ -73,12 +97,12 @@ final class UnifiedImportUITests:XCTestCase {
         let smart=app.tabBars.buttons.matching(NSPredicate(format:"label CONTAINS[c] %@ OR label CONTAINS %@", "My saves","تخزيناتي")).firstMatch
         XCTAssertTrue(smart.waitForExistence(timeout:10));smart.tap()
         let remove=app.buttons["smart-remove-EncryptFixture.zip"]
-        for _ in 0..<12 {if remove.exists && remove.isHittable {break};app.swipeUp()}
+        scrollTo(remove)
         XCTAssertTrue(remove.waitForExistence(timeout:15));remove.tap()
         let delete=app.buttons["smart-confirm-trash"]
         XCTAssertTrue(delete.waitForExistence(timeout:10));delete.tap()
         let trash=app.buttons["smart-trash"]
-        for _ in 0..<12 {if trash.exists && trash.isHittable {break};app.swipeDown()}
+        scrollTo(trash,direction:false)
         XCTAssertTrue(trash.waitForExistence(timeout:20));trash.tap()
         let restore=app.buttons["smart-restore-EncryptFixture.zip"]
         XCTAssertTrue(restore.waitForExistence(timeout:20));restore.tap()
