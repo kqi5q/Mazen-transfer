@@ -22,3 +22,4 @@ if smart.exists():
    dest=target/path.relative_to(smart);dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(path,dest)
  subprocess.run([sys.executable,str(smart/'patch_smart_tools.py'),str(target)],check=True)
 subprocess.run([sys.executable,str(base/'tools/stage_copy_feature.py'),'bridge',str(target.parent)],check=True)
+subprocess.run([sys.executable,str(base/'garage/patch_car_studio.py'),str(target)],check=True)

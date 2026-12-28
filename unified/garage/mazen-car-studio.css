@@ -1,0 +1,126 @@
+/* MAZEN-ST embedded Car Editor Studio: balanced phone workspace.
+   Applies only to the bundled iOS UI, including both studio themes. */
+@media (max-width: 700px), (orientation: landscape) and (max-height: 580px) {
+  html[data-sg-ios-preview] body.st-open .st {
+    --mazen-studio-gap: 6px;
+    gap: var(--mazen-studio-gap);
+    padding: var(--mazen-studio-gap) !important;
+    width: 100%; max-width: 100% !important; min-width: 0; min-height: 0;
+    grid-template-columns: minmax(0, 1fr);
+    /* Divide the *remaining* WebView height, not the full device height. */
+    grid-template-rows: auto auto minmax(0, 44fr) minmax(0, 56fr);
+    overflow: hidden;
+  }
+  html[data-sg-ios-preview] .st > :is(.st-top,.st-strip,.st-view,.st-panel) {
+    min-width: 0; min-height: 0; max-width: 100%;
+  }
+  /* Keep every header action accessible, even with narrow phones and long translations. */
+  html[data-sg-ios-preview] .st .st-top {
+    grid-column: 1 / -1; grid-row: 1; display: flex; flex-wrap: wrap;
+    justify-content: flex-start; gap: 4px; padding: 4px 6px;
+    height: auto; min-height: 44px; overflow: hidden;
+  }
+  html[data-sg-ios-preview] .st .st-top :is(.st-brand,.st-title,.st-count,.st-sp,.risk,.pm-badge) { display: none; }
+  html[data-sg-ios-preview] .st .st-top .st-ur { flex: none; gap: 4px; }
+  html[data-sg-ios-preview] .st .st-top :is(.st-icon,.st-impb,.st-save,.st-done,.st-helpb,.st-addb) {
+    display: inline-flex; align-items: center; justify-content: center; flex: 0 0 40px;
+    width: 40px; min-width: 40px; height: 40px; min-height: 40px; padding: 0;
+    font-size: 0; gap: 0;
+  }
+  html[data-sg-ios-preview] .st .st-top :is(.st-icon,.st-impb,.st-save,.st-done,.st-helpb,.st-addb) .icon {
+    width: 19px; height: 19px; flex: none;
+  }
+  html[data-sg-ios-preview] .st .st-top .st-helpb { font-size: 18px; }
+  /* Compact vehicle switcher; horizontal scrolling is intentional here only. */
+  html[data-sg-ios-preview] .st .st-strip {
+    grid-column: 1 / -1; grid-row: 2; display: flex; flex-direction: row; align-items: center;
+    padding: 4px; gap: 5px; overflow: hidden;
+  }
+  html[data-sg-ios-preview] .st .st-strip-h { display: none; }
+  html[data-sg-ios-preview] .st .st-allb {
+    width: auto; flex: none; min-height: 40px; height: auto; margin: 0; padding: 4px 8px;
+    font-size: .78rem; gap: 4px; max-width: 45%; white-space: normal; overflow-wrap: anywhere;
+  }
+  html[data-sg-ios-preview] .st .st-cars {
+    display: flex; flex: 1 1 0; min-width: 0; overflow-x: auto; overflow-y: hidden;
+    overscroll-behavior-inline: contain; padding: 2px; gap: 4px;
+  }
+  html[data-sg-ios-preview] .st .st-car {
+    flex: 0 0 56px; width: 56px; min-width: 56px; min-height: 40px; padding: 2px;
+    grid-template-columns: 1fr; justify-items: center;
+  }
+  html[data-sg-ios-preview] .st .st-car-t { display: none; }
+  html[data-sg-ios-preview] .st .st-car-pic { width: 50px; height: 32px; }
+  /* A reserved camera toolbar below the canvas never covers the car. */
+  html[data-sg-ios-preview] .st .st-view {
+    grid-column: 1; grid-row: 3; display: grid; grid-template-rows: minmax(0, 1fr) auto; overflow: hidden;
+  }
+  html[data-sg-ios-preview] .st .st-stage {
+    grid-row: 1; position: relative; inset: auto; width: 100%; height: 100%; min-height: 0; min-width: 0;
+  }
+  html[data-sg-ios-preview] .st .st-cams {
+    grid-row: 2; position: relative; inset: auto; display: flex; flex-wrap: nowrap;
+    overflow-x: auto; overflow-y: hidden; overscroll-behavior-inline: contain;
+    width: 100%; min-width: 0; max-width: 100%; padding: 3px 4px; gap: 4px;
+    background: var(--sg-surface-1, #15141c);
+  }
+  html[data-sg-ios-preview] .st .st-cams button {
+    flex: 0 0 36px; min-width: 36px; width: 36px; min-height: 36px; height: 36px; padding: 2px;
+  }
+  html[data-sg-ios-preview] .st .st-cams .st-solo {
+    flex: 0 0 auto; width: auto; padding: 0 9px; white-space: nowrap; font-size: .72rem;
+  }
+  /* One vertical scroller includes categories, search, notes, and every part.
+     The list must not be a zero-height nested flex child behind its own menu. */
+  html[data-sg-ios-preview] .st .st-panel {
+    grid-column: 1; grid-row: 4; display: block; min-height: 0; min-width: 0;
+    overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch; padding-bottom: 10px;
+  }
+  html[data-sg-ios-preview] .st .st-rail {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 3px; margin: 5px; padding: 3px;
+  }
+  html[data-sg-ios-preview] .st .st-rail-b {
+    height: auto; min-height: 35px; min-width: 0; padding: 4px 2px;
+    font-size: .75rem; white-space: normal; line-height: 1.15;
+  }
+  html[data-sg-ios-preview] .st .st-rail-t {
+    display: block; font-size: .75rem; overflow: visible; white-space: normal; overflow-wrap: anywhere;
+  }
+  html[data-sg-ios-preview] .st .st-rail-ic { display: none; }
+  html[data-sg-ios-preview] .st .st-gbar { margin: 4px 5px 7px; gap: 4px; min-width: 0; }
+  html[data-sg-ios-preview] .st .st-gbar .st-search { min-width: 0; min-height: 40px; height: auto; padding: 0 7px; }
+  html[data-sg-ios-preview] .st .st-gbar input { min-width: 0; max-width: 100%; font-size: 16px; }
+  html[data-sg-ios-preview] .st .st-gbar .st-helpb { flex: 0 0 40px; width: 40px; min-width: 40px; height: 40px; }
+  html[data-sg-ios-preview] .st .st-list {
+    display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: none;
+    grid-auto-flow: row; min-height: 0; min-width: 0; height: auto; max-height: none;
+    overflow: visible; padding: 4px 7px 8px;
+  }
+  html[data-sg-ios-preview] .st :is(.st-row,.st-opt) { min-height: 42px; min-width: 0; max-width: 100%; }
+  html[data-sg-ios-preview] .st :is(.st-row-n,.st-opt-n) { white-space: normal; overflow-wrap: anywhere; }
+  html[data-sg-ios-preview] .st .st-tips { max-height: none; overflow: visible; }
+}
+@media (orientation: landscape) and (max-height: 580px) {
+  html[data-sg-ios-preview] body.st-open .st {
+    grid-template-columns: minmax(0, 46fr) minmax(0, 54fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+  html[data-sg-ios-preview] .st .st-view { grid-column: 1; grid-row: 3; }
+  html[data-sg-ios-preview] .st .st-panel { grid-column: 2; grid-row: 3; }
+}
+@media (min-width: 370px) and (max-width: 700px), (orientation: landscape) and (max-height: 580px) {
+  html[data-sg-ios-preview] .st .st-rail {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+@media (max-width: 700px), (orientation: landscape) and (max-height: 580px) {
+  html[data-sg-ios-preview] .st .st-nudge {
+    margin: 0 6px 4px; padding: 5px 7px; gap: 4px;
+    font-size: .72rem; line-height: 1.25;
+  }
+  html[data-sg-ios-preview] .st .st-nudge .st-chip {
+    min-height: 32px; padding: 3px 7px; font-size: .72rem;
+  }
+}
