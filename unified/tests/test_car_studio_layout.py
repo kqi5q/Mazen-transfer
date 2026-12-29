@@ -72,9 +72,20 @@ def run():
                     expect(choice).to_be_visible(timeout=20000)
                     choice.scroll_into_view_if_needed()
                     assert choice.evaluate("(e)=>{const p=e.closest('.st-panel').getBoundingClientRect(),r=e.getBoundingClientRect();return r.bottom<=p.bottom+1&&r.top>=p.top-1;}"),sizes
+                    # New clean preview and read-only option comparison.
+                    page.locator('[data-act="st-mazen-clean"]').click()
+                    expect(page.locator('.st')).to_have_attribute('data-mazen-clean','true')
+                    expect(page.locator('.st-panel')).to_be_hidden()
+                    page.locator('[data-act="st-mazen-clean"]').click()
+                    expect(page.locator('.st-panel')).to_be_visible()
+                    page.locator('[data-act="st-mazen-compare"]').click()
+                    expect(page.locator('.mazen-compare-dialog')).to_be_visible()
+                    page.locator('.mazen-compare-dialog button').click()
+                    expect(page.locator('.mazen-compare-dialog')).to_have_count(0)
                     page.close()
                 browser.close()
             assert app.slot_bytes(app.STATE['slots'][0])==raw
             print('PASS actual staged Car Editor Studio mobile layout, all 4 sizes and original unchanged',flush=True)
         finally: srv.shutdown();thread.join()
 if __name__=='__main__':run()
+

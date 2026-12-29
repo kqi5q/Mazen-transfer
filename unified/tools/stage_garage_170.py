@@ -25,6 +25,7 @@ for src,dst in ((fork/'ios_port/tools/ios-layout-preview.css','ios-layout-previe
 patch=base/'garage170/mazen-ios-overlay.patch'
 subprocess.run(['git','apply','--check',str(patch)],cwd=official,check=True)
 subprocess.run(['git','apply',str(patch)],cwd=official,check=True)
+subprocess.run([sys.executable,str(base/'garage121/apply_mobile_fixes.py'),str(official)],check=True)
 project=official/'ios_port/pyproject.toml'
 s=project.read_text(); project.write_text(s.replace('version = "1.67.4"','version = "1.70.0"',1))
 # This old end-to-end test used the old opt-in toggle. The new official
@@ -44,3 +45,4 @@ for name in ('LICENSE','NOTICE','CREDITS.md'):
 shutil.copy2(base/'garage/unified.py',target.parent/'unified.py')
 subprocess.run([sys.executable,str(base/'tools/stage_copy_feature.py'),'bridge',str(target.parent)],check=True)
 print('Staged Save Garage 1.70.0 with preserved Smart Outfit, Smart Garage, Smart Max, native copy and balanced iOS layout.')
+

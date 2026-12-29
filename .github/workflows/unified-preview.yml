@@ -1,7 +1,7 @@
 name: MAZEN-ST Unified Preview IPA
 on:
   push:
-    branches: [unified-preview, upstream-preview, vehicle-layout-preview, save-garage-170-preview]
+    branches: [unified-preview, upstream-preview, vehicle-layout-preview, save-garage-170-preview, mobile-121-preview]
   workflow_dispatch:
 permissions:
   contents: read
@@ -43,6 +43,7 @@ jobs:
             python -m playwright install --with-deps chromium
             PYTHONPATH=garage-source/tests python unified/tests/mazen_smart_http.py garage-source/ios_port/src/garagemobile/upstream --browser
             PYTHONPATH=garage-source/tests python unified/tests/test_car_studio_layout.py garage-source/ios_port/src/garagemobile/upstream
+            python unified/tests/test_mobile_121.py garage-source/ios_port/src/garagemobile/upstream
             python garage-source/ios_port/tests/smart_outfit_browser.py
           fi
   ios:
@@ -133,15 +134,15 @@ jobs:
           test "$(xcrun lipo -archs "$APP/Frameworks/Python.framework/Python")" = "arm64"
           mkdir -p Payload
           ditto "$APP" "Payload/$(basename "$APP")"
-          ditto -c -k --keepParent Payload MAZEN-ST-Unified-Preview7.ipa
-          unzip -tq MAZEN-ST-Unified-Preview7.ipa
-          shasum -a 256 MAZEN-ST-Unified-Preview7.ipa > MAZEN-ST-Unified-Preview7.sha256
+          ditto -c -k --keepParent Payload MAZEN-ST-Unified-Preview8.ipa
+          unzip -tq MAZEN-ST-Unified-Preview8.ipa
+          shasum -a 256 MAZEN-ST-Unified-Preview8.ipa > MAZEN-ST-Unified-Preview8.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: MAZEN-ST-Unified-Preview7
+          name: MAZEN-ST-Unified-Preview8
           path: |
-            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview7.ipa
-            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview7.sha256
+            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview8.ipa
+            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview8.sha256
           if-no-files-found: error
       - name: Launch unified app on iPhone simulator and verify editor commit
         working-directory: source/GarlicTransfer-main/ios
@@ -208,3 +209,4 @@ jobs:
           name: Unified-simulator-report
           path: source/GarlicTransfer-main/ios/simulator-report/
           if-no-files-found: warn
+
