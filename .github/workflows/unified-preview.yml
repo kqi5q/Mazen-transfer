@@ -1,7 +1,7 @@
 name: MAZEN-ST Unified Preview IPA
 on:
   push:
-    branches: [unified-preview, upstream-preview, vehicle-layout-preview, save-garage-170-preview, mobile-121-preview, wardrobe-122-preview, expansion-123-preview, garlic-0433-preview, garlic-0435-preview, wardrobe-126-preview]
+    branches: [unified-preview, upstream-preview, vehicle-layout-preview, save-garage-170-preview, mobile-121-preview, wardrobe-122-preview, expansion-123-preview, garlic-0433-preview, garlic-0435-preview, wardrobe-126-preview, studio-127-preview]
   workflow_dispatch:
 permissions:
   contents: read
@@ -130,6 +130,8 @@ jobs:
           else
             printf '{}\n' > App/Resources/PS5CoverURLs.json
           fi
+          python -m pip install Pillow
+          python "$GITHUB_WORKSPACE/unified/studio127/make_icons.py" "$PWD"
           swift Scripts/GenerateAppIcon.swift
           xcodegen generate
       - name: Build MAZEN-ST arm64 and package IPA
@@ -142,18 +144,19 @@ jobs:
           bash "$GITHUB_WORKSPACE/unified/tools/copy_runtime.sh" "$ENGINE" "$APP"
           EXEC=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist")
           test "$(xcrun lipo -archs "$APP/$EXEC")" = "arm64"
+          python "$GITHUB_WORKSPACE/unified/studio127/verify_icons.py" "$APP"
           test "$(xcrun lipo -archs "$APP/Frameworks/Python.framework/Python")" = "arm64"
           mkdir -p Payload
           ditto "$APP" "Payload/$(basename "$APP")"
-          ditto -c -k --keepParent Payload MAZEN-ST-Unified-Preview13.ipa
-          unzip -tq MAZEN-ST-Unified-Preview13.ipa
-          shasum -a 256 MAZEN-ST-Unified-Preview13.ipa > MAZEN-ST-Unified-Preview13.sha256
+          ditto -c -k --keepParent Payload MAZEN-ST-Unified-Preview14.ipa
+          unzip -tq MAZEN-ST-Unified-Preview14.ipa
+          shasum -a 256 MAZEN-ST-Unified-Preview14.ipa > MAZEN-ST-Unified-Preview14.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: MAZEN-ST-Unified-Preview13
+          name: MAZEN-ST-Unified-Preview14
           path: |
-            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview13.ipa
-            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview13.sha256
+            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview14.ipa
+            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview14.sha256
           if-no-files-found: error
       - name: Launch unified app on iPhone simulator and verify editor commit
         working-directory: source/GarlicTransfer-main/ios
@@ -205,6 +208,13 @@ jobs:
           xcrun simctl terminate "$UDID" "$BUNDLE" || true
           xcrun simctl uninstall "$UDID" "$BUNDLE"
           xcrun simctl install "$UDID" "$APP"
+      - name: Test studio selection, navigation and restart
+        working-directory: source/GarlicTransfer-main/ios
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices booted -j | python -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in d for x in d[k] if x["name"].startswith("iPhone") and x["state"]=="Booted"))')
+          xcodebuild -project GarlicTransferIOS.xcodeproj -scheme GarlicTransferIOS -configuration Debug -destination "id=$UDID" -derivedDataPath build-sim -parallel-testing-enabled NO -only-testing:UnifiedImportUITests/StudioUITests -resultBundlePath "$PWD/simulator-report/studio.xcresult" CODE_SIGNING_ALLOWED=NO test-without-building > simulator-report/studio.log 2>&1 || { tail -100 simulator-report/studio.log; exit 1; }
       - name: Test actual local ZIP and single document picker
         working-directory: source/GarlicTransfer-main/ios
         timeout-minutes: 17
@@ -219,7 +229,7 @@ jobs:
           mkdir -p "$CONTAINER/Documents/Imports"
           cp "$APP/ProviderFixture.zip" "$CONTAINER/Documents/Imports/ProviderFixture.zip"
           test -s "$CONTAINER/Documents/Imports/ProviderFixture.zip"
-          xcodebuild -project GarlicTransferIOS.xcodeproj -scheme GarlicTransferIOS -configuration Debug -destination "id=$UDID" -derivedDataPath build-sim -parallel-testing-enabled NO -resultBundlePath "$PWD/simulator-report/import-picker.xcresult" CODE_SIGNING_ALLOWED=NO test-without-building > simulator-report/import-picker.log 2>&1 || { tail -100 simulator-report/import-picker.log; exit 1; }
+          xcodebuild -project GarlicTransferIOS.xcodeproj -scheme GarlicTransferIOS -configuration Debug -destination "id=$UDID" -derivedDataPath build-sim -parallel-testing-enabled NO -only-testing:UnifiedImportUITests/UnifiedImportUITests -resultBundlePath "$PWD/simulator-report/import-picker.xcresult" CODE_SIGNING_ALLOWED=NO test-without-building > simulator-report/import-picker.log 2>&1 || { tail -100 simulator-report/import-picker.log; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
