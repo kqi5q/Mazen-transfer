@@ -53,3 +53,19 @@ assert.equal(JSON.stringify(store.outfit('lucia')),original);
 assert.equal(drafts.lucia.pieces[0].id,top);assert.equal(drafts.jason.pieces[0].id,shoe);
 assert.equal(builder.mazenRecolourPlan('purple','lucia').replaced.length,0);
 console.log('PASS: accepted wear event, camera metadata, rare filter, no-clash matches, isolated replacement/undo, paired-draft target validation, unsupported colour retained.');
+// The real three.js camera math must not fall back to the same full-body shot
+// when a modded/NPC model exposes none of the expected skeleton bone names.
+const THREE=await imp('../vendor/three/build/three.module.min.js');
+const {presetView}=await imp('viewer-camera.js');
+const box=new THREE.Box3(new THREE.Vector3(-.5,0,-.2),new THREE.Vector3(.5,1.8,.2));
+for(const aspect of [.6,1,2.5]){
+ const view=n=>presetView(THREE,n,{at:()=>null,box,aspect});
+ const face=view('face'), feet=view('feet'), upper=view('upper'), full=view('full');
+ assert.ok(face.target.y>upper.target.y&&upper.target.y>feet.target.y);
+ assert.ok(face.dist<full.dist&&feet.dist<full.dist);
+}
+assert.equal(mazenPiecePreset(null,'','boots'),'feet');
+assert.equal(mazenPiecePreset(null,'accessory','glasses'),'face');
+assert.equal(mazenPiecePreset(null,'','vests'),'upper');
+assert.equal(mazenPiecePreset({cat:'HATS'},''),'face');
+console.log('PASS: fallback camera geometry and police/NPC piece metadata');

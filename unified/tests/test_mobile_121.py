@@ -25,6 +25,10 @@ import {create as newBus} from '/wardrobe/bus.js';
 import {create as newViewer} from '/wardrobe/viewer.js';
 import {create as newBuilder} from '/wardrobe/builder.js';
 import {layoutFor} from '/wardrobe/index.js';
+import {create as newBrowse} from '/wardrobe/browse.js';
+import * as THREE from 'three';
+import {presetView} from '/wardrobe/viewer-camera.js';
+import '/mazen-smart-tools.js';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const read="""+json.dumps(read)+""";
 if(location.search.includes('wardrobe')){
@@ -34,10 +38,16 @@ if(location.search.includes('wardrobe')){
   store.set({saved:{lucia:{...emptyOutfit('lucia'),pieces:[piece]},jason:null}});
   const oldSet=store.set;store.set=(p)=>{const v=oldSet(p);if(p.ui)sh.dataset.wdxSheet=store.get().ui.sheet;return v};
   window.cameras=[];window.dresses=[];window.store=store;window.layout=layoutFor(innerWidth);
+  window.camBounds=()=>{const box=new THREE.Box3(new THREE.Vector3(-.5,0,-.2),new THREE.Vector3(.5,1.8,.2));
+    return ['face','feet','upper','full'].map(n=>{const p=presetView(THREE,n,{at:()=>null,box,aspect:.9});return {name:n,target:p.target.y,dist:p.dist};});};
+  window.MazenSmartTools.bind({current:()=>({file:'SARC0007',selectionId:'fixture',dirty:false,busy:false}),state:()=>({})});
   const fixture={aaaaaaaa:{id:'aaaaaaaa',cat:'shoes',sub:'boots',part:'feet',slot:'11111111',model:'aaaaaaaa',fits:'own',name:'Synthetic shoes'},cccccccc:{id:'cccccccc',cat:'glasses',sub:'specs',part:'glasses',slot:'22222222',model:'cccccccc',fits:'own',name:'Synthetic glasses'}};
   const data={item:id=>fixture[id]||null,names:async()=>({})};
   const V=newViewer({bus,store,data,host:{},esc});V.mount(stage);await V.setCharacter('lucia');
   const B=newBuilder({bus,store,data,host:{},esc});B.mount(null);
+  const hiddenBrowse=document.createElement('div');hiddenBrowse.style.display='none';document.body.append(hiddenBrowse);
+  const browse=newBrowse({bus,store,data:{...data,query:()=>({ids:[],total:0,counts:{}}),categories:()=>[],ready:()=>true},host:{},esc,viewer:V});
+  browse.mount(hiddenBrowse);
   document.querySelector('#test-clothes').onclick=()=>bus.emit('item:try',{id:'aaaaaaaa',who:'lucia'});
   document.querySelector('#test-glasses').onclick=()=>bus.emit('item:try',{id:'cccccccc',who:'lucia'});
   const hairs=Array.from({length:14},(_,i)=>({kit:(i+1).toString(16).padStart(8,'0'),name:'Hair '+i,kind:'plain',long:'long',texture:'straight',length:'long',names:['Name'],looks:[{id:'hair'+i,name:'Colour',face:'',a:'#000000'}]}));
@@ -91,11 +101,16 @@ with sync_playwright() as pw:
         page.close()
         page=browser.new_page(viewport=dict(width=w,height=h),is_mobile=True,has_touch=True)
         page.goto(url+'?wardrobe'); page.wait_for_function('window.ready===true')
-        page.locator('[data-mazen-tools]').click()
+        page.locator('[data-mazen-preview-tools]').click()
         assert page.locator('.wdx-stage').get_attribute('data-mazen-wardrobe-clean')=='true'
-        assert page.locator('[data-mazen-tools] path').get_attribute('d')=='M15 5 8 12 15 19'
+        assert page.locator('[data-mazen-preview-tools] path').get_attribute('d')=='M15 5 8 12 15 19'
         assert not page.locator('[data-wdx-lt-main]').is_visible()
         assert page.locator('[data-mazen-compare]').count()==0
+        assert page.locator('dialog.mazen-tools').count()==0
+        assert page.locator('.mazen-wardrobe-actions button').all_text_contents()==['Match a piece','Matching duo']
+        bounds=page.evaluate('window.camBounds()')
+        assert bounds[0]['target']>bounds[2]['target']>bounds[1]['target']
+        assert bounds[0]['dist']<bounds[3]['dist'] and bounds[1]['dist']<bounds[3]['dist']
         page.locator('#test-clothes').click()
         assert page.evaluate("window.store.outfit('lucia').pieces.some(p=>p.id==='aaaaaaaa')")
         assert page.evaluate("window.store.get().camera.preset")=='feet'
@@ -105,10 +120,11 @@ with sync_playwright() as pw:
         assert page.evaluate("window.layout")=='phone'
         page.locator('[data-wdx-reset]').click()
         assert page.evaluate("window.store.get().camera.preset")=='full'
-        page.locator('[data-mazen-tools]').click()
+        page.locator('[data-mazen-preview-tools]').click()
         assert page.locator('.wdx-stage').get_attribute('data-mazen-wardrobe-clean')=='false'
-        assert page.locator('[data-mazen-tools] path').get_attribute('d')=='M5 15 12 8 19 15'
+        assert page.locator('[data-mazen-preview-tools] path').get_attribute('d')=='M5 15 12 8 19 15'
         assert page.locator('[data-wdx-lt-main]').is_visible()
+        assert page.locator('dialog.mazen-tools').count()==0
         page.locator('[data-wdx-lt-own="hair"]').click()
         page.locator('[data-wdx-hs]').first.wait_for(state='visible')
         assert page.locator('.wdx-stage').get_attribute('data-mazen-face')=='true'
