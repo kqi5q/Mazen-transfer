@@ -96,7 +96,7 @@ assert n.count(a)==1
 n=n.replace(a,a+'.accessibilityIdentifier("local-zip-confirm")')
 p.write_text(n)
 p=root/'project.yml'
-s=p.read_text().replace('        CFBundleDisplayName: MAZEN ST','        CFBundleDisplayName: MAZEN-ST').replace('        INFOPLIST_KEY_CFBundleDisplayName: MAZEN ST','        INFOPLIST_KEY_CFBundleDisplayName: MAZEN-ST').replace('PRODUCT_BUNDLE_IDENTIFIER: dev.mazenst.ios','PRODUCT_BUNDLE_IDENTIFIER: dev.mazenst.ios.unifiedpreview').replace('MARKETING_VERSION: 0.4.100','MARKETING_VERSION: 0.5.9').replace('CURRENT_PROJECT_VERSION: 113','CURRENT_PROJECT_VERSION: 123').replace('        UILaunchScreen: {}','''        UILaunchScreen: {}
+s=p.read_text().replace('        CFBundleDisplayName: MAZEN ST','        CFBundleDisplayName: MAZEN-ST').replace('        INFOPLIST_KEY_CFBundleDisplayName: MAZEN ST','        INFOPLIST_KEY_CFBundleDisplayName: MAZEN-ST').replace('PRODUCT_BUNDLE_IDENTIFIER: dev.mazenst.ios','PRODUCT_BUNDLE_IDENTIFIER: dev.mazenst.ios.unifiedpreview').replace('MARKETING_VERSION: 0.4.100','MARKETING_VERSION: 0.5.10').replace('CURRENT_PROJECT_VERSION: 113','CURRENT_PROJECT_VERSION: 124').replace('        UILaunchScreen: {}','''        UILaunchScreen: {}
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
           NSExceptionDomains:
@@ -139,3 +139,5 @@ subprocess.run([sys.executable,str(Path(__file__).resolve().parents[1]/'garlic-u
 # Version-specific features apply only after existing pinned native overlays.
 for script in ('library/apply_library123.py','transfer/patch_transfer123.py','extras/apply_extras123.py'):
     subprocess.run([sys.executable,str(Path(__file__).resolve().parents[1]/'expansion123'/script),str(root)],check=True)
+
+subprocess.run([sys.executable,str(Path(__file__).resolve().parents[1]/'garlic-upstream-v0433/apply_hotfix.py'),str(root)],check=True)

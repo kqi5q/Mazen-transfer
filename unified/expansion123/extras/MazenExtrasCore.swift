@@ -42,7 +42,7 @@ struct MazenOfficialUpstream: Identifiable, Equatable {
     var id: String { owner+"/"+repo }
     static let all = [
         Self(name:"Save Garage",owner:"NotHGM",repo:"save-garage",installed:"1.70.0"),
-        Self(name:"GarlicTransfer",owner:"earthonion",repo:"GarlicTransfer",installed:"0.4.32")
+        Self(name:"GarlicTransfer",owner:"earthonion",repo:"GarlicTransfer",installed:"0.4.33")
     ]
     var apiURL: URL { URL(string:"https://api.github.com/repos/\(id)/releases/latest")! }
     var releasesURL: URL { URL(string:"https://github.com/\(id)/releases")! }
