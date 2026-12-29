@@ -19,4 +19,15 @@ p.write_text(s)
 shutil.copy2(here/'mazen-route.js',ROOT/'ui/mazen-route.js')
 css=ROOT/'ui/redesign/builder.css'
 css.write_text(css.read_text()+(here/'route.css').read_text())
+# Upstream Node tests copy a fixed list of ES modules into isolated temporary
+# directories. Include the real new dependency rather than stub or skip it.
+for fixture, old, new in (
+    ('test_mapbuilder_race_170.py', "'builder-race.js', 'teleport-map.js')", "'builder-race.js', 'teleport-map.js', 'mazen-route.js')"),
+    ('test_mapbuilder_ui_170.py', "'builder-race.js'):", "'builder-race.js', 'mazen-route.js'):"),
+):
+    test = ROOT / 'tests' / fixture
+    source = test.read_text()
+    if source.count(old) != 1:
+        raise SystemExit(f'Unexpected test dependency anchor: {fixture}')
+    test.write_text(source.replace(old, new, 1))
 print('MAZEN finger route applied')
