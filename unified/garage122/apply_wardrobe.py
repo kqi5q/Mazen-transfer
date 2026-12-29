@@ -104,6 +104,7 @@ patch('wardrobe/browse.js',[
 patch('wardrobe/builder.js',[
 ('${df.head}${moreB}<span class="wdx-wear-end">', '''${df.head}${moreB}<button type="button" class="btn small" data-mazen-catalog="replace" data-no-i18n>${lang()==='ar'?'غرفة القياس':'Fitting room'}</button><button type="button" class="btn small" data-mazen-catalog="match" data-no-i18n>${lang()==='ar'?'قطع متناسقة':'Match a piece'}</button><span class="wdx-wear-end">''')])
 patch('wardrobe/index.js',[
+("export function layoutFor(width) {", "export function layoutFor(width) {\n  if(typeof document!=='undefined' && document.documentElement.hasAttribute('data-sg-ios-preview') && typeof matchMedia==='function' && matchMedia('(orientation: landscape) and (max-height: 580px)').matches)return 'phone';"),
 ("    const w = t.closest?.('[data-wdx-who]');",'''    const mc=t.closest?.('[data-mazen-catalog]');
     if(mc){import('./mazen-catalog.js'+v).then(m=>{if(current===me)m.openCatalog(ctx,mc.dataset.mazenCatalog);}).catch(err=>ctx.announce(String(err)));return;}
     const w = t.closest?.('[data-wdx-who]');''')])

@@ -21,17 +21,27 @@ html="""<!doctype html><html lang="en" data-sg-ios-preview><head><meta name="vie
 import {createBuilder} from '/builder.js';
 import {create as lighting} from '/wardrobe/lighting.js';
 import {create as newStore,emptyOutfit} from '/wardrobe/store.js';
+import {create as newBus} from '/wardrobe/bus.js';
+import {create as newViewer} from '/wardrobe/viewer.js';
+import {create as newBuilder} from '/wardrobe/builder.js';
+import {layoutFor} from '/wardrobe/index.js';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const read="""+json.dumps(read)+""";
 if(location.search.includes('wardrobe')){
-  document.body.innerHTML='<main class="wdx wds"><div class="wdx-shell" data-wdx-full="true" data-wdx-layout="phone" data-wdx-sheet="half" data-wdx-panel="browse" data-wdx-quick="false" data-wdx-photo="false"><header class="wdx-bar">Wardrobe</header><section class="wdx-stage"><div class="wdx-view"><div class="wdx-canvas"><canvas></canvas></div></div></section><div class="sg-ios-sheet-controls">Layout</div><section class="wdx-panel wdx-p-browse"><button id="test-clothes">Browse</button></section><footer class="wdx-foot">Write</footer></div></main>';
-  const sh=document.querySelector('.wdx-shell'),stage=sh.querySelector('.wdx-stage'),store=newStore();
+  document.body.innerHTML='<main class="wdx wds"><div class="wdx-shell" data-wdx-full="true" data-wdx-layout="phone" data-wdx-sheet="half" data-wdx-panel="browse" data-wdx-quick="false" data-wdx-photo="false"><header class="wdx-bar">Wardrobe</header><section class="wdx-stage"></section><div class="sg-ios-sheet-controls">Layout</div><section class="wdx-panel wdx-p-browse"><button id="test-clothes">Wear fixture shoes</button><button id="test-glasses">Wear fixture glasses</button></section><footer class="wdx-foot">Write</footer></div></main>';
+  const sh=document.querySelector('.wdx-shell'),stage=sh.querySelector('.wdx-stage'),bus=newBus(),store=newStore({bus,session:null});
   const piece={id:'aaaaaaaa',state:'bbbbbbbb',hidden:false,pinned:false};
   store.set({saved:{lucia:{...emptyOutfit('lucia'),pieces:[piece]},jason:null}});
   const oldSet=store.set;store.set=(p)=>{const v=oldSet(p);if(p.ui)sh.dataset.wdxSheet=store.get().ui.sheet;return v};
-  window.cameras=[];window.dresses=[];window.clothesClicks=0;document.querySelector('#test-clothes').onclick=()=>window.clothesClicks++;
+  window.cameras=[];window.dresses=[];window.store=store;window.layout=layoutFor(innerWidth);
+  const fixture={aaaaaaaa:{id:'aaaaaaaa',cat:'shoes',sub:'boots',part:'feet',slot:'11111111',model:'aaaaaaaa',fits:'own',name:'Synthetic shoes'},cccccccc:{id:'cccccccc',cat:'glasses',sub:'specs',part:'glasses',slot:'22222222',model:'cccccccc',fits:'own',name:'Synthetic glasses'}};
+  const data={item:id=>fixture[id]||null,names:async()=>({})};
+  const V=newViewer({bus,store,data,host:{},esc});V.mount(stage);await V.setCharacter('lucia');
+  const B=newBuilder({bus,store,data,host:{},esc});B.mount(null);
+  document.querySelector('#test-clothes').onclick=()=>bus.emit('item:try',{id:'aaaaaaaa',who:'lucia'});
+  document.querySelector('#test-glasses').onclick=()=>bus.emit('item:try',{id:'cccccccc',who:'lucia'});
   const hairs=Array.from({length:14},(_,i)=>({kit:(i+1).toString(16).padStart(8,'0'),name:'Hair '+i,kind:'plain',long:'long',texture:'straight',length:'long',names:['Name'],looks:[{id:'hair'+i,name:'Colour',face:'',a:'#000000'}]}));
-  const L=lighting({store,host:{npcHairs:async()=>hairs,experimental:()=>true,hairNow:()=>({id:''})},t:s=>s,esc,viewer:{camera:n=>window.cameras.push(n),makeRoom(){},dress:async p=>window.dresses.push(p.map(x=>x.id)),setStage(){},tryHair:async()=>true,veil(){},redraw(){}}});
+  const L=lighting({store,host:{npcHairs:async()=>hairs,experimental:()=>true,hairNow:()=>({id:''})},t:s=>s,esc,viewer:{camera:n=>{window.cameras.push(n);V.camera(n);},makeRoom(){},dress:async p=>window.dresses.push(p.map(x=>x.id)),setStage(){},tryHair:async()=>true,veil(){},redraw(){}}});
   L.mount(stage);window.ready=true;
 }else{
   const b=createBuilder({read,esc,ic:n=>'<span>'+n+'</span>',nf:new Intl.NumberFormat('en'),title:'Test fixture',assets:async()=>null,carPic:()=>'',onChange:(e)=>{window.draft=e}});
@@ -87,7 +97,14 @@ with sync_playwright() as pw:
         assert not page.locator('[data-wdx-lt-main]').is_visible()
         assert page.locator('[data-mazen-compare]').count()==0
         page.locator('#test-clothes').click()
-        assert page.evaluate('window.clothesClicks')==1
+        assert page.evaluate("window.store.outfit('lucia').pieces.some(p=>p.id==='aaaaaaaa')")
+        assert page.evaluate("window.store.get().camera.preset")=='feet'
+        page.locator('#test-glasses').click()
+        assert page.evaluate("window.store.outfit('lucia').pieces.some(p=>p.id==='cccccccc')")
+        assert page.evaluate("window.store.get().camera.preset")=='face'
+        assert page.evaluate("window.layout")=='phone'
+        page.locator('[data-wdx-reset]').click()
+        assert page.evaluate("window.store.get().camera.preset")=='full'
         page.locator('[data-mazen-tools]').click()
         assert page.locator('.wdx-stage').get_attribute('data-mazen-wardrobe-clean')=='false'
         assert page.locator('[data-mazen-tools] path').get_attribute('d')=='M5 15 12 8 19 15'
@@ -102,7 +119,7 @@ with sync_playwright() as pw:
         page.locator('[data-wdx-lt-own="hair"]').click()
         assert page.locator('.wdx-shell').get_attribute('data-wdx-sheet')=='half'
         assert page.evaluate("window.cameras.includes('face') && window.cameras.at(-1)==='three-quarter'")
-        print(f'wardrobe {w}x{h}: toolbar only, clothes still tappable, hair controls and camera restore pass')
+        print(f'wardrobe {w}x{h}: toolbar only, clothing draft changed, shoe/face focus, full reset, hair controls pass')
         page.close()
     browser.close()
 srv.shutdown()

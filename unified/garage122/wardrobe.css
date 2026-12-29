@@ -18,3 +18,28 @@ html[data-sg-ios-preview] .mazen-catalog {width:min(95vw,650px);max-height:85dvh
 .mazen-catalog :is(button,select,input) {min-height:38px;max-width:100%}
 .mazen-catalog select,.mazen-catalog input {background:#222;color:#fff}
 .mazen-catalog .mc-card button {width:100%;white-space:normal}
+
+/* Short landscape WebViews must not squeeze the clothing sheet to zero height.
+   Side-by-side split leaves a real independently scrolling panel at every short height. */
+@media (orientation:landscape) and (max-height:580px) {
+ html[data-sg-ios-preview] .wdx-shell[data-wdx-layout="phone"][data-wdx-full="true"]:not([data-wdx-quick="true"]):not([data-wdx-photo="true"]) {
+  grid-template-columns:minmax(0,48fr) minmax(0,52fr)!important;
+  grid-template-areas:"bar bar" "stage grip" "stage sheet" "foot foot"!important;
+  grid-template-rows:auto 40px minmax(0,1fr) auto!important;
+  min-height:0;
+ }
+ html[data-sg-ios-preview] .wdx-shell[data-wdx-layout="phone"][data-wdx-full="true"][data-wdx-sheet="full"]:not([data-wdx-photo="true"]):not([data-wdx-quick="true"]) {
+  grid-template-columns:minmax(0,36fr) minmax(0,64fr)!important;
+ }
+ html[data-sg-ios-preview] .wdx-shell[data-wdx-layout="phone"][data-wdx-full="true"][data-wdx-sheet="peek"]:not([data-wdx-photo="true"]):not([data-wdx-quick="true"]) {
+  grid-template-columns:minmax(0,1fr)!important;
+  grid-template-areas:"bar" "stage" "grip" "foot"!important;
+  grid-template-rows:auto minmax(0,1fr) 36px auto!important;
+ }
+ html[data-sg-ios-preview] .wdx-shell[data-wdx-layout="phone"][data-wdx-full="true"] .wdx-stage {min-block-size:0;min-inline-size:0;overflow:hidden}
+ html[data-sg-ios-preview] .wdx-shell[data-wdx-layout="phone"][data-wdx-full="true"]:not([data-wdx-sheet="peek"]) :is(.wdx-panel,.wdx-wearbox) {min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain}
+ html[data-sg-ios-preview] .wdx-shell[data-wdx-layout="phone"][data-wdx-full="true"] .sg-ios-sheet-controls {min-height:0;max-height:40px}
+ html[data-sg-ios-preview] .wdx-shell[data-wdx-layout="phone"][data-wdx-full="true"] .sg-ios-sheet-mode {min-block-size:36px}
+ html[data-sg-ios-preview] .wdx-shell[data-wdx-layout="phone"][data-wdx-full="true"] .wdx-foot {min-height:0;padding:0}
+ html[data-sg-ios-preview] .wdx-shell[data-wdx-layout="phone"][data-wdx-full="true"] .wdx-tab {min-block-size:40px;padding-block:2px}
+}
