@@ -16,19 +16,27 @@ rep('    private var surface:Color {\n        if usesEBT','    private var surfa
 rep('    private var background:Color {\n        if usesEBT','    private var background:Color {\n        if let mascot=studio.activeTheme {return mascot.background(colorScheme)}\n        if usesEBT')
 rep('    private var usesCustomSurfaces:Bool {\n        if usesEBT','    private var usesCustomSurfaces:Bool {\n        if studio.activeTheme != nil {return true}\n        if usesEBT')
 rep('private var usesEBT:Bool {model.activeSkin?.definition.usesNativeEBTLayout == true}','private var usesEBT:Bool {studio.activeTheme == nil && model.activeSkin?.definition.usesNativeEBTLayout == true}')
-rep('NavigationStack { home }.tabItem','NavigationStack { home.toolbar(studio.enabled ? .hidden : .visible,for:.tabBar) }.tabItem')
-rep('NavigationStack { saves }.tabItem','NavigationStack { saves.toolbar(studio.enabled ? .hidden : .visible,for:.tabBar) }.tabItem')
+rep('NavigationStack { home }.tabItem','NavigationStack { studioTabContent(home) }.tabItem')
+rep('NavigationStack { saves }.tabItem','NavigationStack { studioTabContent(saves) }.tabItem')
 rep('NavigationStack { UnifiedLibraryView(model:model,onEncryptionQueued:{model.operation = .encrypt;tab = .saves}) }.tabItem','''NavigationStack {
-                UnifiedLibraryView(model:model,onEncryptionQueued:{model.operation = .encrypt;tab = .saves})
-                    .toolbar(studio.enabled ? .hidden : .visible,for:.tabBar)
+                studioTabContent(UnifiedLibraryView(model:model,onEncryptionQueued:{model.operation = .encrypt;tab = .saves}))
                     .environment(\\.studioMascot,studio.activeTheme)
             }.tabItem''')
-rep('NavigationStack { activity }.tabItem','NavigationStack { activity.toolbar(studio.enabled ? .hidden : .visible,for:.tabBar) }.tabItem')
-rep('settings.navigationDestination(for:SettingsPage.self){page in settingsDestination(page)}','''settings.toolbar(studio.enabled ? .hidden : .visible,for:.tabBar)
+rep('NavigationStack { activity }.tabItem','NavigationStack { studioTabContent(activity) }.tabItem')
+rep('settings.navigationDestination(for:SettingsPage.self){page in settingsDestination(page)}','''studioTabContent(settings)
                     .navigationDestination(for:SettingsPage.self){page in
-                        settingsDestination(page).toolbar(studio.enabled ? .hidden : .visible,for:.tabBar)
+                        studioTabContent(settingsDestination(page))
                     }''')
-rep('        .tint(accent)\n        .onChange(of:tab)','''        .safeAreaInset(edge:.bottom,spacing:0) {
+rep('    var body: some View {\n        TabView(selection:$tab) {','''    @ViewBuilder private func studioTabContent<V:View>(_ content:V)->some View {
+        if studio.enabled { content.toolbar(.hidden,for:.tabBar) }
+        else { content }
+    }
+    var body: some View {
+        TabView(selection:$tab) {''')
+rep('        .tint(accent)\n        .onChange(of:tab)','''        // A TabView caches the hidden toolbar preference on iOS 26. Rebuild
+        // just its controller when changing modes; model and selection stay outside.
+        .id(studio.enabled)
+        .safeAreaInset(edge:.bottom,spacing:0) {
             if studio.enabled {
                 StudioTabBar(tab:$tab,appearance:studio,arabic:mazenExtrasArabic,hasUpdate:updates.updateAvailable,fallbackTint:accent)
             }
