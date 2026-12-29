@@ -1,0 +1,62 @@
+  // A transient map-only drawing layer owns gestures; ordinary controls are untouched.
+  let fingerRoute = null;
+  function exitFingerRoute() { if(!fingerRoute)return;fingerRoute.remove();fingerRoute=null;el.classList.remove('mazen-route-active');view?.resize(); }
+  function beginFingerRoute() {
+    if(!view||!routeGround||S.mode!=='race'||S.driving||S.game!==null||view.far()||view.distance()>800){
+      say(mt('Zoom into your own track first.','قرّب موقع حلبتك الخاصة أولاً.'));return;
+    }
+    if(fingerRoute)return;
+    S.lay=false;drawLib();
+    const panel=document.createElement('div');
+    panel.className='mazen-finger-route';panel.setAttribute('data-no-i18n','');
+    panel.innerHTML='<div class="mazen-route-top"><strong>'+mt('Draw track · Experimental','ارسم الحلبة · تجريبي')+'</strong><button type="button" data-route="cancel">'+mt('Cancel','إلغاء')+'</button></div>'+
+      '<svg class="mazen-route-input" role="img" aria-label="'+mt('Draw your route','ارسم المسار')+'"><polyline fill="none" stroke="#ffcc55" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"></polyline><g data-route-dots></g></svg>'+
+      '<div class="mazen-route-bottom"><div class="mazen-route-settings"><select aria-label="'+mt('Track decoration','علامات الحلبة')+'" data-route-kind><option value="none">'+mt('Route only','المسار فقط')+'</option><option value="cone">'+mt('Traffic cones','أقماع')+'</option><option value="barrier">'+mt('Concrete barriers','حواجز')+'</option></select><label>'+mt('Loop','حلقة')+' <input type="checkbox" data-route-loop></label></div><p data-route-status role="status"></p><div class="mazen-route-actions"><button type="button" data-route="clear">'+mt('Redraw','إعادة الرسم')+'</button><button type="button" data-route="apply" disabled>'+mt('Apply (undoable)','اعتماد (قابل للتراجع)')+'</button></div></div>';
+    $('.st-view').append(panel);fingerRoute=panel;el.classList.add('mazen-route-active');view.resize();
+    const $r=q=>panel.querySelector(q),svg=$r('svg'),poly=$r('polyline'),dots=$r('[data-route-dots]'),status=$r('[data-route-status]'),apply=$r('[data-route="apply"]');
+    let raw=[],visual=[],pointer=null,invalid=false,plan=null,lastPixel=null,confirmed=false;
+    const errors={stroke:mt('Draw a continuous route of at least 10 m.','ارسم مساراً متصلاً بطول 10 أمتار على الأقل.'),length:mt('Route is too short or too long.','المسار قصير أو طويل جداً.'),loop:mt('Finish the loop within 15 m of its start.','أغلق الحلقة ضمن 15 متراً من بدايتها.'),ground:mt('Ground is unknown, underwater or multi-level.','الأرض غير معروفة أو تحت الماء أو متعددة الارتفاعات.'),bounds:mt('Outside supported bounds.','خارج حدود الخريطة.'),slope:mt('Height changes too sharply.','تغيّر الارتفاع حاد.'),footprint:mt('A piece would not sit evenly.','بعض القطع غير مستوية.'),overlap:mt('Pieces would overlap existing objects.','القطع تتداخل مع عناصر أخرى.'),limitGates:mt('Too many checkpoints.','نقاط المسار كثيرة.'),limitItems:mt('Not enough object slots. No changes made.','خانات العناصر لا تكفي. لم تتغير التخزينة.'),limitVehicles:mt('Too many vehicles.','تجاوز حد المركبات.')};
+    function drawLine(){poly.setAttribute('points',visual.map(p=>p.join(',')).join(' '));}
+    function clear(){confirmed=false;raw=[];visual=[];invalid=false;plan=null;lastPixel=null;dots.replaceChildren();drawLine();apply.disabled=true;status.textContent=mt('Draw one line; inspect before applying. Only optional markers can be saved to PS5; not the route.','ارسم خطاً متصلاً ثم راجع المعاينة. في PS5 تحفظ العلامات فقط وليس المسار.');}
+    function evaluate(){
+      dots.replaceChildren();plan=null;apply.disabled=true;
+      if(invalid){status.textContent=errors.ground;return;}
+      try{
+        plan=planFingerRoute(raw,{ground:routeGround,makeTrack,boxOf:k=>thing.get(k)?.box,bounds:LIM.bounds,existing:S.items,width:S.race.width,kind:$r('[data-route-kind]').value,maxItems:LIM.maxItems,maxVehicles:LIM.maxVehicles,maxGates:RACE.gates,closed:$r('[data-route-loop]').checked});
+        const rect=svg.getBoundingClientRect();
+        visual=plan.line.map(p=>view.screen(...p)).filter(p=>p.every(Number.isFinite)).map(p=>[p[0]-rect.left,p[1]-rect.top]);drawLine();
+        for(const it of plan.objects){const q=view.screen(...it.p);if(!q.every(Number.isFinite))continue;const c=document.createElementNS('http://www.w3.org/2000/svg','circle');c.setAttribute('cx',q[0]-rect.left);c.setAttribute('cy',q[1]-rect.top);c.setAttribute('r','3');c.setAttribute('fill','#46ded6');dots.append(c);}
+        status.textContent=Math.round(plan.length)+' m · '+plan.points.length+' '+mt('checkpoints','نقاط')+' · '+plan.objects.length+' '+mt('objects. PS5 placement untested.','عناصر. مواضع PS5 غير مختبرة.');
+        apply.disabled=false;
+      }catch(e){status.textContent=errors[e.message]||mt('Cannot construct this route.','تعذر إنشاء المسار.');}
+    }
+    function sample(e){
+      const r=svg.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+      if(lastPixel&&Math.hypot(x-lastPixel[0],y-lastPixel[1])<3)return;
+      lastPixel=[x,y];visual.push(lastPixel);
+      const p=view.at(e.clientX,e.clientY);
+      if(!p||!Number.isFinite(p.x)||!Number.isFinite(p.y)||raw.length>=2048){invalid=true;return;}
+      raw.push([p.x,p.y]);
+    }
+    svg.addEventListener('pointerdown',e=>{if(pointer!==null||e.button>0)return;clear();pointer=e.pointerId;svg.setPointerCapture?.(pointer);sample(e);drawLine();e.preventDefault();});
+    svg.addEventListener('pointermove',e=>{if(pointer!==e.pointerId)return;const events=e.getCoalescedEvents?.();for(const p of events?.length?events:[e])sample(p);drawLine();e.preventDefault();});
+    svg.addEventListener('pointerup',e=>{if(pointer!==e.pointerId)return;sample(e);pointer=null;evaluate();e.preventDefault();});
+    svg.addEventListener('pointercancel',e=>{if(pointer===e.pointerId){pointer=null;clear();}});
+    panel.addEventListener('change',()=>{confirmed=false;if(raw.length>1&&pointer===null)evaluate();});
+    panel.addEventListener('click',e=>{
+      const a=e.target.closest('[data-route]')?.dataset.route;
+      if(a==='cancel')exitFingerRoute();
+      else if(a==='clear')clear();
+      else if(a==='apply'&&plan){
+        evaluate();if(!plan)return;
+        if(S.race.gates.length&&!confirmed){confirmed=true;status.textContent=mt('Replace the current editor route? Existing objects stay. Tap Apply again to confirm.','استبدال مسار المحرر الحالي؟ العناصر تبقى. اضغط اعتماد ثانية للتأكيد.');return;}
+        const p=plan,g=freePiece();
+        change(()=>{S.race.gates=p.points.map(gate);S.race.closed=p.closed;S.lay=false;S.game=null;const fresh=p.objects.map(x=>withId({...x,g}));S.items.push(...fresh);S.sel=new Set(fresh.map(x=>x.id));});
+        exitFingerRoute();drawLib();say(mt('Applied. The route itself is editor-only. Objects are experimental on PS5. Undo restores the previous state.','اعتمد المسار داخل المحرر فقط. العناصر تجريبية على PS5. التراجع يعيد الحالة السابقة.'));
+      }
+    });
+    panel.addEventListener('wheel',e=>e.preventDefault(),{passive:false});
+    panel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();exitFingerRoute();}});
+    const cancelResize=()=>{pointer=null;clear();};window.addEventListener('resize',cancelResize);const remove=panel.remove.bind(panel);panel.remove=()=>{window.removeEventListener('resize',cancelResize);remove();};
+    clear();
+  }

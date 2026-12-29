@@ -63,32 +63,57 @@ final class UnifiedImportUITests:XCTestCase {
         button.tap()
         let documents=XCUIApplication(bundleIdentifier:"com.apple.DocumentsApp")
         let predicate=NSPredicate(format:"label CONTAINS[c] %@", "ProviderFixture")
-        func visible(_ predicate:NSPredicate)->XCUIElement? {
-            guard let launchedApp = app else { return nil }
-            for host in [launchedApp, documents] {
-                let match=host.descendants(matching:.any).matching(predicate).firstMatch
-                if match.exists && match.isHittable {return match}
+        func visibleFile(_ host:XCUIApplication)->XCUIElement? {
+            let matches=host.descendants(matching:.any).matching(predicate).allElementsBoundByIndex
+            return matches.first { $0.exists && $0.isHittable && $0.frame.height > 8 }
+        }
+        func visible(_ p:NSPredicate)->XCUIElement? {
+            for host in [app!,documents] {
+                // Match the directory item, not a navigation bar title such as
+                // "Imports" (the old test repeatedly tapped that heading).
+                let queries=[host.cells.matching(p),host.buttons.matching(p),host.otherElements.matching(p)]
+                for q in queries {
+                    for e in q.allElementsBoundByIndex where e.exists && e.isHittable && e.frame.height > 15 {
+                        if e.elementType == .other && e.frame.height > 220 {continue}
+                        return e
+                    }
+                }
             }
             return nil
         }
-        func tapLabel(_ label:String) -> Bool {
-            let p=NSPredicate(format:"label ==[c] %@",label)
-            if let element=visible(p) {element.tap();return true}
-            return false
+        func tapDirectory(_ label:String)->Bool {
+            let p=NSPredicate(format:"label ==[c] %@ AND identifier != %@",label,"BackButton")
+            guard let e=visible(p) else{return false}
+            e.tap();return true
         }
-        // On iOS 26 the document provider may open Browse/Recents instead
-        // of honoring directoryURL. Navigate the actual Files UI, not a fake picker.
-        for _ in 0..<24 {
-            if visible(predicate) != nil {break}
-            if tapLabel("Imports") {continue}
-            if tapLabel("MAZEN-ST") {continue}
-            if tapLabel("On My iPhone") {continue}
-            // Tapping the selected Browse tab can return it to Locations.
-            if tapLabel("Browse") {continue}
-            if tapLabel("Locations") {continue}
-            Thread.sleep(forTimeInterval:0.5)
+        func findFile()->XCUIElement? {
+            for host in [app!,documents] {if let f=visibleFile(host){return f}}
+            return nil
         }
-        guard let file=visible(predicate) else {
+        var enteredImports=false
+        var triedSearch=false
+        for _ in 0..<14 {
+            if findFile() != nil {break}
+            if !enteredImports && tapDirectory("Imports") {enteredImports=true;Thread.sleep(forTimeInterval:0.8);continue}
+            if !enteredImports && tapDirectory("MAZEN-ST") {continue}
+            if !enteredImports && tapDirectory("On My iPhone") {continue}
+            if !enteredImports && tapDirectory("Browse") {continue}
+            if !enteredImports && tapDirectory("Locations") {continue}
+            if !triedSearch {
+                for host in [app!,documents] {
+                    let search=host.searchFields.firstMatch
+                    if search.exists && search.isHittable {
+                        search.tap();search.typeText("ProviderFixture");triedSearch=true;break
+                    }
+                }
+            }
+            Thread.sleep(forTimeInterval:0.7)
+        }
+        guard let file=findFile() else {
+            let attachment=XCTAttachment(string:app.debugDescription+"\nDocuments App:\n"+documents.debugDescription)
+            attachment.name="Real Files picker accessibility hierarchy";attachment.lifetime = .keepAlways;add(attachment)
+            let screenshot=XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+            screenshot.name="Real Files picker failure";screenshot.lifetime = .keepAlways;add(screenshot)
             XCTFail("Single-file document picker did not expose the fixture via Files > On My iPhone > MAZEN-ST > Imports")
             return
         }

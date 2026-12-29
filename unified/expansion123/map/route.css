@@ -1,0 +1,16 @@
+
+/* MAZEN experimental finger-route modal spans only the real map viewport. */
+.mbs .mazen-finger-route {position:absolute;inset:0;z-index:40;display:flex;flex-direction:column;min-width:0;min-height:0;background:transparent;color:#f9f8ff;touch-action:none;overflow:hidden}
+.mbs .mazen-route-top,.mbs .mazen-route-bottom {flex:none;display:flex;gap:.25rem;align-items:center;justify-content:space-between;background:rgba(13,12,30,.96);padding:.35rem .45rem;font-size:.76rem;z-index:1;max-width:100%}
+.mbs .mazen-route-bottom {display:block;max-height:55%;overflow:auto;touch-action:pan-y}
+.mbs .mazen-route-settings,.mbs .mazen-route-actions {display:flex;align-items:center;justify-content:space-between;gap:.35rem;flex-wrap:wrap}
+.mbs .mazen-route-bottom p {margin:.2rem 0;line-height:1.25;overflow-wrap:anywhere}
+.mbs .mazen-finger-route button,.mbs .mazen-finger-route select {color:inherit;background:#28263c;border:1px solid #67617e;border-radius:.45rem;padding:.3rem;min-height:1.9rem;font:inherit;max-width:100%}
+.mbs .mazen-finger-route button:disabled {opacity:.5}
+.mbs .mazen-finger-route svg.mazen-route-input {position:relative;display:block;width:100%;flex:1;min-height:32px;touch-action:none;cursor:crosshair;overflow:hidden}
+.mbs .mazen-finger-route svg.mazen-route-input {position:absolute;inset:0;width:100%;height:100%}
+.mbs .mazen-route-top,.mbs .mazen-route-bottom {position:absolute;inset-inline:0;z-index:1}
+.mbs .mazen-route-top {inset-block-start:0}
+.mbs .mazen-route-bottom {inset-block-end:0}
+/* Give a small phone room to draw; restore the prior split layout when closed. */
+.mbs.mazen-route-active .st-view {position:absolute!important;inset:0!important;z-index:90!important;width:auto!important;height:auto!important;max-height:none!important;min-height:0!important;margin:0!important;grid-area:auto!important;border-radius:0}

@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+const root=resolve(process.argv[2]||'build123-work/staged');
+const {planFingerRoute}=await import(pathToFileURL(resolve(root,'ui/mazen-route.js')));
+const {makeTrack}=await import(pathToFileURL(resolve(root,'ui/builder-race.js')));
+const bounds={x:[-500,500],y:[-500,500],z:[-10,100]},ground=()=>({surface:5,confidence:'ground',low:null,high:null});
+const settings={makeTrack,ground,bounds,width:12,boxOf:k=>({cone:[-.2,-.2,0,.2,.2,1.01],barrier:[-2.06,-.3,0,2.06,.3,.91]}[k]),kind:'barrier'};
+const straight=Array.from({length:20},(_,i)=>[i*5,0]);
+let p=planFingerRoute(straight,settings);assert(p.objects.length>=10);assert(p.objects.every(x=>Math.abs(x.p[1])>6&&x.p[2]===5.01&&x.r[2]===0));
+assert(p.points.length<=40);assert(p.line.length>=p.points.length);assert(p.length>90);
+assert.equal(planFingerRoute(straight,{...settings,kind:'none'}).objects.length,0);
+assert.throws(()=>planFingerRoute(straight,{...settings,maxItems:2}),/limitItems/);
+assert.throws(()=>planFingerRoute(straight,{...settings,ground:(x)=>x>40?{problem:'teleport_water'}:ground()}),/ground/);
+assert.throws(()=>planFingerRoute(straight,{...settings,ground:(x)=>x>40?{...ground(),high:15}:ground()}),/ground/);
+assert.throws(()=>planFingerRoute(straight,{...settings,ground:(x)=>({...ground(),surface:x>40?30:5})}),/slope/);
+assert.throws(()=>planFingerRoute(straight,{...settings,closed:true}),/loop/);
+assert.throws(()=>planFingerRoute(straight,{...settings,bounds:{...bounds,y:[-5,5]}}),/bounds/);
+assert.throws(()=>planFingerRoute(straight,{...settings,existing:[p.objects[0]]}),/overlap/);
+assert.throws(()=>planFingerRoute(straight,{...settings,maxVehicles:0,existing:[{k:'v:123',p:[300,300,5],r:[0,0,0]}]}),/limitVehicles/);
+console.log('PASS: real makeTrack route, marker geometry, limits, water/multilevel, slope, loop, bounds, overlap, vehicles');
+const {parseGround,groundAt,groundBounds}=await import(pathToFileURL(resolve(root,'ui/teleport-map.js')));
+import {readFileSync} from 'node:fs';
+import {gunzipSync} from 'node:zlib';
+const buf=gunzipSync(readFileSync(resolve(root,'ui/map/ground.bin.gz')));
+const G=parseGround(buf.buffer.slice(buf.byteOffset,buf.byteOffset+buf.byteLength));
+const real=(x,y)=>groundAt(G,x,y,'street');
+console.log('Ground dimensions',G.cell,G.w,G.h,'airport',real(-2264,-1230));
+let valid=null;
+for(let y=-1400;y< -1100&&!valid;y+=16)for(let x=-2400;x< -2000&&!valid;x+=16)try{
+  const path=[[x,y],[x+40,y]];
+  valid=planFingerRoute(path,{...settings,ground:real,bounds:{...groundBounds(G),z:[-50,1500]}});
+  console.log('Actual data valid route:',path,'height',valid.points[0][2],'objects',valid.objects.length);
+}catch{}
+assert(valid,'No valid real ground route found in airport area');

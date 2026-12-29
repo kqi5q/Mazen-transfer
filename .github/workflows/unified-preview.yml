@@ -1,14 +1,14 @@
 name: MAZEN-ST Unified Preview IPA
 on:
   push:
-    branches: [unified-preview, upstream-preview, vehicle-layout-preview, save-garage-170-preview, mobile-121-preview, wardrobe-122-preview]
+    branches: [unified-preview, upstream-preview, vehicle-layout-preview, save-garage-170-preview, mobile-121-preview, wardrobe-122-preview, expansion-123-preview]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   local-engine:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -45,6 +45,12 @@ jobs:
             PYTHONPATH=garage-source/tests python unified/tests/test_car_studio_layout.py garage-source/ios_port/src/garagemobile/upstream
             python unified/tests/test_mobile_121.py garage-source/ios_port/src/garagemobile/upstream
             node unified/tests/wardrobe122.test.mjs garage-source/ios_port/src/garagemobile/upstream
+            node unified/expansion123/wardrobe/test-wardrobe123.cjs garage-source/ios_port/src/garagemobile/upstream
+            PYTHONDONTWRITEBYTECODE=1 python unified/expansion123/wardrobe/test-taste-http.py garage-source/ios_port/src/garagemobile/upstream
+            python unified/expansion123/garage/test_gallery.py garage-source/ios_port/src/garagemobile/upstream
+            python unified/expansion123/garage/test_gallery_http.py garage-source/ios_port/src/garagemobile/upstream
+            node unified/expansion123/map/test-route.mjs garage-source/ios_port/src/garagemobile/upstream
+            python unified/expansion123/map/test_finger_ui.py garage-source/ios_port/src/garagemobile/upstream
             python garage-source/ios_port/tests/smart_outfit_browser.py
           fi
   ios:
@@ -72,6 +78,9 @@ jobs:
           unzip -q MAZEN-ST-Source.zip -d source
           patch --batch --forward -d source/GarlicTransfer-main/ios -p1 < unified/tools/ios-save-picker.patch
           python unified/tools/prepare_transfer.py source/GarlicTransfer-main/ios
+          python unified/expansion123/transfer/test_transfer123.py source/GarlicTransfer-main/ios
+          swiftc unified/expansion123/extras/MazenExtrasCore.swift unified/expansion123/extras/extras_test.swift -o "$RUNNER_TEMP/mazen-extras-test"
+          "$RUNNER_TEMP/mazen-extras-test"
           python -m pip install 'briefcase==0.3.26' 'cryptography>=41,<45' 'psutil>=7,<8' pytest
           python unified/tools/stage_garage_170.py garage-source ios-port-source
           xcodebuild -version
@@ -135,15 +144,15 @@ jobs:
           test "$(xcrun lipo -archs "$APP/Frameworks/Python.framework/Python")" = "arm64"
           mkdir -p Payload
           ditto "$APP" "Payload/$(basename "$APP")"
-          ditto -c -k --keepParent Payload MAZEN-ST-Unified-Preview9.ipa
-          unzip -tq MAZEN-ST-Unified-Preview9.ipa
-          shasum -a 256 MAZEN-ST-Unified-Preview9.ipa > MAZEN-ST-Unified-Preview9.sha256
+          ditto -c -k --keepParent Payload MAZEN-ST-Unified-Preview10.ipa
+          unzip -tq MAZEN-ST-Unified-Preview10.ipa
+          shasum -a 256 MAZEN-ST-Unified-Preview10.ipa > MAZEN-ST-Unified-Preview10.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: MAZEN-ST-Unified-Preview9
+          name: MAZEN-ST-Unified-Preview10
           path: |
-            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview9.ipa
-            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview9.sha256
+            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview10.ipa
+            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview10.sha256
           if-no-files-found: error
       - name: Launch unified app on iPhone simulator and verify editor commit
         working-directory: source/GarlicTransfer-main/ios
@@ -202,7 +211,13 @@ jobs:
           set -euo pipefail
           UDID=$(xcrun simctl list devices booted -j | python -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in d for x in d[k] if x["name"].startswith("iPhone") and x["state"]=="Booted"))')
           xcrun simctl terminate "$UDID" dev.mazenst.ios.unifiedpreview || true
-          # The UI test fixture was staged in this exact simulator app after build-for-testing.
+          # Prime the real Documents file provider before XCUITest starts. The test
+          # still must select it using the actual system picker and validate the imported slot.
+          CONTAINER=$(xcrun simctl get_app_container "$UDID" dev.mazenst.ios.unifiedpreview data)
+          APP=$(find build-sim/Build/Products/Debug-iphonesimulator -maxdepth 1 -name '*.app' -type d -print -quit)
+          mkdir -p "$CONTAINER/Documents/Imports"
+          cp "$APP/ProviderFixture.zip" "$CONTAINER/Documents/Imports/ProviderFixture.zip"
+          test -s "$CONTAINER/Documents/Imports/ProviderFixture.zip"
           xcodebuild -project GarlicTransferIOS.xcodeproj -scheme GarlicTransferIOS -configuration Debug -destination "id=$UDID" -derivedDataPath build-sim -parallel-testing-enabled NO -resultBundlePath "$PWD/simulator-report/import-picker.xcresult" CODE_SIGNING_ALLOWED=NO test-without-building > simulator-report/import-picker.log 2>&1 || { tail -100 simulator-report/import-picker.log; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
