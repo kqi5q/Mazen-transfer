@@ -118,7 +118,7 @@ with sync_playwright() as pw:
         assert page.evaluate("window.store.outfit('lucia').pieces.some(p=>p.id==='cccccccc')")
         assert page.evaluate("window.store.get().camera.preset")=='face'
         assert page.evaluate("window.layout")=='phone'
-        page.locator('[data-wdx-reset]').click()
+        page.locator('.wdx-cams [data-wdx-reset]').click()
         assert page.evaluate("window.store.get().camera.preset")=='full'
         page.locator('[data-mazen-preview-tools]').click()
         assert page.locator('.wdx-stage').get_attribute('data-mazen-wardrobe-clean')=='false'
