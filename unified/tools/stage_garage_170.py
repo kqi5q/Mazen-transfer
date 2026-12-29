@@ -31,6 +31,7 @@ subprocess.run([sys.executable,str(base/'garage122/apply_extras.py'),str(officia
 for script in ('garage/apply.py','wardrobe/apply_wardrobe123.py','map/apply_map.py'):
     subprocess.run([sys.executable,str(base/'expansion123'/script),str(official)],check=True)
 subprocess.run([sys.executable,str(base/'garage126/apply.py'),str(official)],check=True)
+subprocess.run([sys.executable,str(base/'garage-checkpoint/apply.py'),str(official)],check=True)
 project=official/'ios_port/pyproject.toml'
 s=project.read_text(); project.write_text(s.replace('version = "1.67.4"','version = "1.70.0"',1))
 # This old end-to-end test used the old opt-in toggle. The new official

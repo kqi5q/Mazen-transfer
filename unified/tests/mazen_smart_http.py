@@ -84,6 +84,9 @@ def run():
                     assert page.locator('dialog.mazen-tools').evaluate('(d)=>d.scrollWidth<=innerWidth+1')
                     page.locator('#mt-apply').click()
                     expect(page.locator('dialog.mazen-tools')).to_have_count(0,timeout=30000)
+                    # Wait for the actual successful server-side checkpoint;
+                    # a saved structural edit must become the baseline.
+                    page.wait_for_function("async()=>{const r=await fetch('/api/state',{headers:{'X-SaveGarage-Token':"+json.dumps(token)+"}});const st=await r.json();return st.slots?.[0]?.mazenCheckpoint===true && !document.querySelector('dialog[open]');}",timeout=30000)
                     saved=page.locator('#pending .pending-fold')
                     expect(saved).to_be_visible(timeout=30000)
                     expect(page.locator('#pending [data-act="local-export"]')).to_be_visible()
@@ -103,7 +106,11 @@ def run():
             done()
             out=api('/api/local-file?selectionId='+sel,raw=True)
             assert garage.read(out)['freeSpots']==0 and len(garage.read(out)['vehicles'])==3
-            assert garage.read(app.slot_bytes(app.STATE['slots'][0]))['freeSpots']==2
+            assert garage.read(raw2)['freeSpots']==2
+            if '--browser' in sys.argv:
+                assert app.STATE['slots'][0].get('mazenCheckpoint') and garage.read(app.slot_bytes(app.STATE['slots'][0]))['freeSpots']==0
+            else:
+                assert garage.read(app.slot_bytes(app.STATE['slots'][0]))['freeSpots']==2
             print('PASS Smart Garage HTTP capacity/readback/remaining car/original unchanged/favorite across selection',flush=True)
         finally:srv.shutdown();thread.join()
 if __name__=='__main__':run()

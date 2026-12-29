@@ -41,9 +41,10 @@ jobs:
             PYTHONPATH=garage-source/ios_port/src/garagemobile/upstream/engine:garage-source/tests:garage-source/vendor python -m pytest -q unified/smart/test_*.py
             PYTHONPATH=garage-source/tests python unified/tests/mazen_smart_http.py garage-source/ios_port/src/garagemobile/upstream
             python -m playwright install --with-deps chromium
+            python unified/tests/test_mobile_121.py garage-source/ios_port/src/garagemobile/upstream
+            python unified/garage-checkpoint/test_checkpoint.py garage-source/ios_port/src/garagemobile/upstream garage-source
             PYTHONPATH=garage-source/tests python unified/tests/mazen_smart_http.py garage-source/ios_port/src/garagemobile/upstream --browser
             PYTHONPATH=garage-source/tests python unified/tests/test_car_studio_layout.py garage-source/ios_port/src/garagemobile/upstream
-            python unified/tests/test_mobile_121.py garage-source/ios_port/src/garagemobile/upstream
             node unified/tests/wardrobe122.test.mjs garage-source/ios_port/src/garagemobile/upstream
             node unified/expansion123/wardrobe/test-wardrobe123.cjs garage-source/ios_port/src/garagemobile/upstream
             PYTHONDONTWRITEBYTECODE=1 python unified/expansion123/wardrobe/test-taste-http.py garage-source/ios_port/src/garagemobile/upstream
