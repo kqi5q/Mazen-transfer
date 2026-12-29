@@ -26,6 +26,8 @@ patch=base/'garage170/mazen-ios-overlay.patch'
 subprocess.run(['git','apply','--check',str(patch)],cwd=official,check=True)
 subprocess.run(['git','apply',str(patch)],cwd=official,check=True)
 subprocess.run([sys.executable,str(base/'garage121/apply_mobile_fixes.py'),str(official)],check=True)
+subprocess.run([sys.executable,str(base/'garage122/apply_wardrobe.py'),str(official)],check=True)
+subprocess.run([sys.executable,str(base/'garage122/apply_extras.py'),str(official)],check=True)
 project=official/'ios_port/pyproject.toml'
 s=project.read_text(); project.write_text(s.replace('version = "1.67.4"','version = "1.70.0"',1))
 # This old end-to-end test used the old opt-in toggle. The new official

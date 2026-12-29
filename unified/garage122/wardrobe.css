@@ -1,0 +1,20 @@
+/* Only the upper toolbar collapses; the clothes list, camera bar and Write stay active. */
+html[data-sg-ios-preview] .wdx .wdx-stage[data-mazen-wardrobe-clean="true"] .wdx-lt-bar > :not([data-mazen-tools]) {display:none!important}
+html[data-sg-ios-preview] .wdx .wdx-stage[data-mazen-wardrobe-clean="true"] .wdx-lt-bar {width:max-content;max-width:46px}
+html[data-sg-ios-preview] .wdx .wdx-stage[data-mazen-wardrobe-clean="true"] .wdx-view {inset-block-start:0!important}
+html[data-sg-ios-preview] .wdx .wdx-lt-bar [data-mazen-tools] {min-width:36px;min-height:36px;justify-content:center}
+html[data-sg-ios-preview] .wdx .wdx-cams-tools {max-width:100%;min-width:0;gap:1px;padding:2px}
+html[data-sg-ios-preview] .wdx .wdx-cams-tools .wdx-cam-m {flex:1 1 auto;min-width:0;max-width:45%;overflow:hidden;text-overflow:ellipsis}
+html[data-sg-ios-preview] .wdx .wdx-cams-tools .wdx-cam-i {flex:0 0 39px;min-width:39px;width:39px}
+html[data-sg-ios-preview] .wdx [data-wdx-reset] {flex-shrink:0}
+html[data-sg-ios-preview] .mazen-wardrobe-actions {display:flex; flex-wrap:wrap;gap:4px;margin:4px 0}
+html[data-sg-ios-preview] .mazen-wardrobe-actions button {flex:1;min-height:38px;white-space:nowrap;font-size:12px}
+html[data-sg-ios-preview] .mazen-catalog {width:min(95vw,650px);max-height:85dvh;overflow:auto;padding:12px;border-radius:14px;color:var(--sg-text-1,#fff);background:var(--sg-surface-2,#17171e);border:1px solid #777}
+.mazen-catalog::backdrop {background:#000b}
+.mazen-catalog .mc-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(106px,1fr));gap:6px}
+.mazen-catalog .mc-card {display:grid;gap:5px;align-content:start;min-width:0;padding:5px;border:1px solid #7778;border-radius:8px;overflow-wrap:anywhere}
+.mazen-catalog .mc-thumb {display:block;width:72px;height:72px;max-width:100%;object-fit:contain;background-repeat:no-repeat;margin:auto}
+.mazen-catalog .mc-controls {display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin:6px 0}
+.mazen-catalog :is(button,select,input) {min-height:38px;max-width:100%}
+.mazen-catalog select,.mazen-catalog input {background:#222;color:#fff}
+.mazen-catalog .mc-card button {width:100%;white-space:normal}

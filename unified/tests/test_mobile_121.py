@@ -24,12 +24,12 @@ import {create as newStore,emptyOutfit} from '/wardrobe/store.js';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const read="""+json.dumps(read)+""";
 if(location.search.includes('wardrobe')){
-  document.body.innerHTML='<main class="wdx wds"><div class="wdx-shell" data-wdx-full="true" data-wdx-layout="phone" data-wdx-sheet="half" data-wdx-panel="browse" data-wdx-quick="false" data-wdx-photo="false"><header class="wdx-bar">Wardrobe</header><section class="wdx-stage"><div class="wdx-view"><div class="wdx-canvas"><canvas></canvas></div></div></section><div class="sg-ios-sheet-controls">Layout</div><section class="wdx-panel wdx-p-browse">Browse</section><footer class="wdx-foot">Write</footer></div></main>';
+  document.body.innerHTML='<main class="wdx wds"><div class="wdx-shell" data-wdx-full="true" data-wdx-layout="phone" data-wdx-sheet="half" data-wdx-panel="browse" data-wdx-quick="false" data-wdx-photo="false"><header class="wdx-bar">Wardrobe</header><section class="wdx-stage"><div class="wdx-view"><div class="wdx-canvas"><canvas></canvas></div></div></section><div class="sg-ios-sheet-controls">Layout</div><section class="wdx-panel wdx-p-browse"><button id="test-clothes">Browse</button></section><footer class="wdx-foot">Write</footer></div></main>';
   const sh=document.querySelector('.wdx-shell'),stage=sh.querySelector('.wdx-stage'),store=newStore();
   const piece={id:'aaaaaaaa',state:'bbbbbbbb',hidden:false,pinned:false};
   store.set({saved:{lucia:{...emptyOutfit('lucia'),pieces:[piece]},jason:null}});
   const oldSet=store.set;store.set=(p)=>{const v=oldSet(p);if(p.ui)sh.dataset.wdxSheet=store.get().ui.sheet;return v};
-  window.cameras=[];window.dresses=[];
+  window.cameras=[];window.dresses=[];window.clothesClicks=0;document.querySelector('#test-clothes').onclick=()=>window.clothesClicks++;
   const hairs=Array.from({length:14},(_,i)=>({kit:(i+1).toString(16).padStart(8,'0'),name:'Hair '+i,kind:'plain',long:'long',texture:'straight',length:'long',names:['Name'],looks:[{id:'hair'+i,name:'Colour',face:'',a:'#000000'}]}));
   const L=lighting({store,host:{npcHairs:async()=>hairs,experimental:()=>true,hairNow:()=>({id:''})},t:s=>s,esc,viewer:{camera:n=>window.cameras.push(n),makeRoom(){},dress:async p=>window.dresses.push(p.map(x=>x.id)),setStage(){},tryHair:async()=>true,veil(){},redraw(){}}});
   L.mount(stage);window.ready=true;
@@ -82,13 +82,16 @@ with sync_playwright() as pw:
         page=browser.new_page(viewport=dict(width=w,height=h),is_mobile=True,has_touch=True)
         page.goto(url+'?wardrobe'); page.wait_for_function('window.ready===true')
         page.locator('[data-mazen-tools]').click()
-        assert page.locator('.wdx-shell').get_attribute('data-mazen-wardrobe-clean')=='true'
+        assert page.locator('.wdx-stage').get_attribute('data-mazen-wardrobe-clean')=='true'
+        assert page.locator('[data-mazen-tools] path').get_attribute('d')=='M15 5 8 12 15 19'
+        assert not page.locator('[data-wdx-lt-main]').is_visible()
+        assert page.locator('[data-mazen-compare]').count()==0
+        page.locator('#test-clothes').click()
+        assert page.evaluate('window.clothesClicks')==1
         page.locator('[data-mazen-tools]').click()
-        assert page.locator('.wdx-shell').get_attribute('data-mazen-wardrobe-clean')=='false'
-        page.locator('button[data-mazen-compare]').click()
-        page.wait_for_function("window.dresses.at(-1)?.[0]==='aaaaaaaa'")
-        page.locator('button[data-mazen-compare]').click()
-        page.wait_for_function('window.dresses.at(-1)?.length===0')
+        assert page.locator('.wdx-stage').get_attribute('data-mazen-wardrobe-clean')=='false'
+        assert page.locator('[data-mazen-tools] path').get_attribute('d')=='M5 15 12 8 19 15'
+        assert page.locator('[data-wdx-lt-main]').is_visible()
         page.locator('[data-wdx-lt-own="hair"]').click()
         page.locator('[data-wdx-hs]').first.wait_for(state='visible')
         assert page.locator('.wdx-stage').get_attribute('data-mazen-face')=='true'
@@ -99,7 +102,7 @@ with sync_playwright() as pw:
         page.locator('[data-wdx-lt-own="hair"]').click()
         assert page.locator('.wdx-shell').get_attribute('data-wdx-sheet')=='half'
         assert page.evaluate("window.cameras.includes('face') && window.cameras.at(-1)==='three-quarter'")
-        print(f'wardrobe {w}x{h}: clean view, compare, hair controls and camera restore pass')
+        print(f'wardrobe {w}x{h}: toolbar only, clothes still tappable, hair controls and camera restore pass')
         page.close()
     browser.close()
 srv.shutdown()
