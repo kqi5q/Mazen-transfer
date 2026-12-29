@@ -17,7 +17,7 @@ def run():
     ready = data / 'ready.json'
     binding_file = data / 'editor-binding.json'
     os.environ.update(SAVEGARAGE_HOST='127.0.0.1', SAVEGARAGE_PORT='0',
-        SAVEGARAGE_TOKEN=token, SAVEGARAGE_NO_BROWSER='1', SAVEGARAGE_DESKTOP='1',
+        SAVEGARAGE_TOKEN=token, SAVEGARAGE_NO_BROWSER='1', SAVEGARAGE_DESKTOP='1', SAVEGARAGE_VELOCITY='off',
         XDG_DATA_HOME=str(data), SAVEGARAGE_SHELL='ios/1.0')
     sys.path[:0] = [str(root / p) for p in ('engine', 'engine/workers', 'vendor')]
     spec = importlib.util.spec_from_file_location('app', root/'engine/app.py')
@@ -70,6 +70,9 @@ def run():
             return self._local_only() and self.headers.get('X-SaveGarage-Token') == token
         def do_POST(self):
             route = urlsplit(self.path)
+            if route.path in ('/api/local-garlic-backups/upload','/api/local-garlic-backups/restore','/api/velocity/settings'):
+                self._answered = False
+                return self._send(403, {'error':'native_transfer_only'})
             try:
                 if route.path not in ('/api/mazen/open','/api/mazen/close'):
                     return super().do_POST()
@@ -107,6 +110,10 @@ def run():
                     resume.capture(clear=route.path in ('/api/local-close','/api/local-delete'))
         def do_GET(self):
             route = urlsplit(self.path)
+            if route.path == '/api/local-garlic-backups':
+                self._answered = False
+                if not self._local_only(): return self._send(403, {'error':'forbidden'})
+                return self._send(200, {'available':False})
             if route.path != '/api/mazen/export':
                 return super().do_GET()
             self._answered = False

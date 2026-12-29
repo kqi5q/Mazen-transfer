@@ -1,0 +1,742 @@
+diff --git a/engine/app.py b/engine/app.py
+index 6a522187..b72ff0fa 100644
+--- a/engine/app.py
++++ b/engine/app.py
+@@ -6731,6 +6731,47 @@ def _charlooks_custom_list(store):
+     return out
+ 
+ 
++def smart_outfit_local_backup(sess, slot, original):
++    """Keep the previous full decrypted save in the existing local library before an outfit edit.
++    It can be opened as a separate file, never replaces the original or the current edit.
++    """
++    previous = sess / 'edited' / slot['inner']
++    data = previous.read_bytes() if previous.is_file() else original
++    validate_recovery(data)
++    digest = hashlib.sha256(data).hexdigest()
++    marker = sess / 'smart-outfit-last-backup.json'
++    try:
++        old = json.loads(marker.read_text('utf-8'))
++        if old.get('sha256') == digest and re.fullmatch(r'[0-9a-f]{24}', old.get('id','')):
++            kept = DATA / 'decrypted-edits' / old['id'] / 'edited' / slot['inner']
++            if kept.is_file() and hashlib.sha256(kept.read_bytes()).hexdigest() == digest:
++                return old['id']
++    except (OSError, ValueError, TypeError, AttributeError):
++        pass
++    root = DATA / 'decrypted-edits'
++    root.mkdir(parents=True, exist_ok=True)
++    ident = secrets.token_hex(12)
++    dest = root / ident
++    tmp = root / ('.smart-backup-' + ident)
++    try:
++        (tmp / 'edited').mkdir(parents=True)
++        write_whole(tmp / 'edited' / slot['inner'], data, sync=True)
++        if hashlib.sha256((tmp / 'edited' / slot['inner']).read_bytes()).hexdigest() != digest:
++            raise Fail('invalid_recovery_file')
++        os.replace(tmp, dest)
++        write_whole(marker, json.dumps({'sha256': digest, 'id': ident}))
++    except BaseException:
++        shutil.rmtree(tmp, ignore_errors=True)
++        raise
++    try:
++        note_store().put(file_note_key(dest, slot['inner']), 'Outfit backup ' + slot['inner'],
++                         'Full decrypted save copied before an outfit change. Open separately to recover or export.')
++    except (OSError, ValueError):
++        pass
++    log('Outfit backup: previous decrypted save kept in the local library.')
++    return ident
++
++
+ def patch_prepare(slot_file, edits):
+     """A save's edits applied in its mod/ copy, ready to encrypt: {'slot', 'mod', 'edits', 'plog'}; None when the session
+     keeps edits on this computer (an encrypted-file session: saved already, stage local_saved)."""
+@@ -6776,6 +6817,8 @@ def patch_prepare(slot_file, edits):
+         log('The Autosave is written %d bytes long: it ends where its data does, without the zero bytes kept from its '
+             'original length.' % len(data))
+     if STATE.get('localEdit'):
++        if edits.get('outfitEditor'):
++            smart_outfit_local_backup(sess, slot, orig)
+         folder = sess / 'edited'
+         folder.mkdir(exist_ok=True)
+         tmp = folder / 'pending.tmp'
+@@ -6785,8 +6828,20 @@ def patch_prepare(slot_file, edits):
+         # at least this much.
+         data = money.repad(data)
+         try:
+-            tmp.write_bytes(data)
++            write_whole(tmp, data, sync=True)
++            if edits.get('outfitEditor'):
++                validate_recovery(tmp.read_bytes())
++                import outfiteditor
++                for who, plan in edits['outfitEditor'].items():
++                    if who not in ('jason', 'lucia') or not isinstance(plan, dict):
++                        continue
++                    for si, target in plan.get('slots', {}).items():
++                        ks, label, flag = outfiteditor._target(target)
++                        got = outfiteditor.export(tmp.read_bytes(), who, si)
++                        if got['kits'] != [[outfiteditor._hex(g), outfiteditor._hex(st)] for g, st in ks] or got['label'] != outfiteditor._hex(label) or got['flag'] != flag:
++                            raise Fail('outfit_not_saved', 'Written outfit does not match requested slot')
+             os.replace(tmp, folder / slot['inner'])
++            sync_dir(folder)
+         except BaseException:                   # a full drive: the earlier edited file stays, never half of one
+             tmp.unlink(missing_ok=True)
+             raise
+@@ -9739,7 +9794,7 @@ class _Parts:
+ # pick).
+ SCAN_QUIET_POSTS = frozenset(('/api/preview', '/api/discover', '/api/network', '/api/drafts', '/api/my-outfits', '/api/slot-note',
+                               '/api/garage/buildpreset-preview', '/api/worker/test', '/api/update/check',
+-                              '/api/outfit-editor/check', '/api/local-open-folder'))
++                              '/api/outfit-editor/check', '/api/smart-outfit/generate', '/api/smart-outfit/inspect', '/api/smart-outfit/search', '/api/smart-outfit/verify', '/api/smart-outfit/start', '/api/local-open-folder'))
+ 
+ 
+ def public_state(polling=False):
+@@ -11265,6 +11320,18 @@ class H(BaseHTTPRequestHandler):
+                 return self._send(503, {'error': 'garlic_backup'})
+         if path.startswith('/api/local-enc/'):
+             return self._enc('GET', url)
++        if path == '/api/smart-outfit/status':
++            import smartoutfit_jobs as sj
++            import featurelib as _fl
++            q = parse_qs(url.query)
++            sel = q.get('selectionId', [''])[0]
++            if not sel or sel != STATE.get('selectionId'):
++                return self._send(409, {'error': 'selection_changed'})
++            try:
++                result = sj.status(sel, q.get('requestId', [''])[0])
++                return self._send(200, result, headers={'Cache-Control': 'no-store'})
++            except _fl.FeatureError as exc:
++                return self._send(400, {'error': str(exc)})
+         if path == '/api/local-file':
+             with LOCK:
+                 if (not STATE.get('localEdit') or parse_qs(url.query).get('selectionId') != [STATE['selectionId']]):
+@@ -11945,9 +12012,10 @@ class H(BaseHTTPRequestHandler):
+                 return self._send(200, winfirewall.disable_blocks(ids, FW_PROGRAM))
+             if STATE.get('localEdit'):
+                 xbox_multi = STATE.get('xboxCloudSession') and path in ('/api/patch-many', '/api/copy-edits')
+-                if path not in ('/api/patch', '/api/preview', '/api/stunt-edits', '/api/cancel', '/api/quit', '/api/network',
++                if path not in ('/api/mazen-smart/preview', '/api/mazen-smart/apply', '/api/mazen-smart/favorites', '/api/patch', '/api/preview', '/api/stunt-edits', '/api/cancel', '/api/quit', '/api/network',
+                                 '/api/restore', '/api/update/check', '/api/update/settings', '/api/update/restart', '/api/update/install',
+                                 '/api/outfit-editor/check', '/api/outfit-editor/import', '/api/garage/share', '/api/charlooks/check',
++                                '/api/smart-outfit/generate', '/api/smart-outfit/inspect', '/api/smart-outfit/search', '/api/smart-outfit/verify', '/api/smart-outfit/start',
+                                 '/api/charlooks/custom',   # 1.65.0 (kerosene-165): session store only, nothing written to the save
+                                 '/api/garage/import', '/api/garage/remove-preview', '/api/garage/recover-preview', '/api/garage/buildpresets',
+                                 '/api/garage/buildpreset-preview') and not xbox_multi:
+@@ -12138,6 +12206,47 @@ class H(BaseHTTPRequestHandler):
+                 return self._send(200, {'ok': True})
+             if not STATE['session']:
+                 raise Fail('no_session')
++            if path in ('/api/mazen-smart/preview', '/api/mazen-smart/apply', '/api/mazen-smart/favorites'):
++                # MAZEN-ST local editor only: never open a worker or bypass the regular transfer/authentication flow.
++                import mazen_smart_tools as mst
++                import charlooks
++                from hashlib import sha256
++                if not STATE.get('localEdit') or STATE.get('xboxCloudSession'):
++                    raise Fail('selection_changed')
++                selection = body.get('selectionId')
++                name = body.get('file')
++                if not selection or selection != STATE.get('selectionId') or not isinstance(name, str):
++                    raise Fail('selection_changed')
++                with LOCK:
++                    if JOB['status'] == 'running':
++                        raise Fail('busy')
++                    slot = slot_by_file(name)
++                    if not slot:
++                        raise Fail('bad_slot')
++                    source = slot_bytes(slot)
++                    applied = slot.get('applied') or {}
++                try:
++                    if path.endswith('/favorites'):
++                        return self._send(200, mst.favorite_request(DATA / 'mazen-garage-favorites.json', body))
++                    if path.endswith('/preview'):
++                        with charlooks.session_scope(charlooks_customs()):
++                            result = mst.preview(source, body.get('mode'), body.get('request'), applied)
++                        if selection != STATE.get('selectionId') or slot_by_file(name) is not slot:
++                            raise Fail('selection_changed')
++                        result['ticket'] = mst.make_ticket(result, selection, name, source, applied)
++                        result.pop('edits', None)
++                        return self._send(200, result)
++                    item = mst.consume_ticket(body.get('ticket'), selection, name, source, applied)
++                    def commit_smart_tools():
++                        current = slot_by_file(name)
++                        if not current or selection != STATE.get('selectionId') or item['source'] != sha256(slot_bytes(current)).hexdigest() or item['applied'] != mst._digest(current.get('applied') or {}):
++                            raise Fail('selection_changed')
++                        job_patch(name, item['edits'])
++                    return self._send(200, {'job': start_job('patch', commit_smart_tools, slots=[name])})
++                except money.SaveError as e:
++                    return self._send(200, {'refused': str(e), 'detail': str(getattr(e, 'detail', '') or '')[:400]})
++                except (ValueError, KeyError, TypeError, IndexError) as e:
++                    return self._send(200, {'refused': 'unsupported_save_layout', 'detail': type(e).__name__ + ': ' + str(e)[:120]})
+             if path == '/api/decrypt-slot':            # a save of the download not decrypted yet, opened on the page (1.56.0)
+                 if body.get('selectionId') != STATE.get('selectionId'):
+                     raise Fail('selection_changed')
+@@ -12261,6 +12370,70 @@ class H(BaseHTTPRequestHandler):
+                           'model': charlooksadd.resolve_model(x['preset'].get('model'))} for x in built]
+                 return self._send(200, {'ok': True, 'kept': saved, 'added': added, 'look': added[0]['look'], 'dropped': added[0]['dropped'],
+                                         'model': added[0]['model'], 'looks': _charlooks_custom_list(store)})
++            if path == '/api/smart-outfit/start':
++                import smartoutfit_jobs as sj
++                import featurelib as _fl
++                if not isinstance(body, dict) or body.get('selectionId') != STATE.get('selectionId'):
++                    raise Fail('selection_changed')
++                with LOCK:
++                    if body.get('selectionId') != STATE.get('selectionId') or JOB['status'] == 'running':
++                        raise Fail('busy' if JOB['status'] == 'running' else 'selection_changed')
++                    slot = slot_by_file(body.get('file') or '') if STATE['session'] else None
++                    if not slot:
++                        raise Fail('bad_slot')
++                    data = slot_bytes(slot)
++                    xbox = not is_ps5_session()
++                try:
++                    result = sj.start(body, body['selectionId'], data, xbox=xbox)
++                    return self._send(200, result, headers={'Cache-Control': 'no-store'})
++                except _fl.FeatureError as e:
++                    return self._send(400, {'error': str(e), 'detail': getattr(e, 'detail', None)})
++            if path in ('/api/smart-outfit/generate', '/api/smart-outfit/inspect', '/api/smart-outfit/search', '/api/smart-outfit/verify'):
++                if body.get('selectionId') != STATE.get('selectionId'):
++                    raise Fail('selection_changed')
++                import smartoutfit
++                import featurelib as _fl
++                slot = slot_by_file(body.get('file') or '') if STATE['session'] else None
++                if not slot:
++                    raise Fail('bad_slot')
++                try:
++                    if path.endswith('/verify'):
++                        import outfiteditor
++                        with LOCK:
++                            if JOB['status'] == 'running':
++                                raise Fail('busy')
++                            if body.get('selectionId') != STATE.get('selectionId'):
++                                raise Fail('selection_changed')
++                            if STATE.get('localEdit'):
++                                output = Path(STATE['session']) / 'edited' / slot['inner']
++                            else:
++                                output = Path(STATE['session']) / 'mod' / Path(slot['dir']).name / slot['inner']
++                            if not slot.get('modified') or not output.is_file():
++                                raise Fail('outfit_not_saved', 'No edited save file exists yet')
++                            data = output.read_bytes()
++                        validate_recovery(data)
++                        target = body.get('target')
++                        ks, label, flag = outfiteditor._target(target)
++                        actual = outfiteditor.export(data, body.get('who'), body.get('slot'))
++                        if actual['kits'] != [[outfiteditor._hex(g), outfiteditor._hex(st)] for g, st in ks] or actual['label'] != outfiteditor._hex(label) or actual['flag'] != flag:
++                            raise Fail('outfit_not_saved', 'Saved slot does not match requested outfit')
++                        return self._send(200, {'saved': True, 'pieces': len(ks), 'local': bool(STATE.get('localEdit')), 'sha256': hashlib.sha256(data).hexdigest()})
++                    if path.endswith('/search'):
++                        result = smartoutfit.search(slot_bytes(slot), body.get('who'), body.get('query', ''),
++                            body.get('rareOnly', False), body.get('level', 'Extreme'), body.get('slot'),
++                            xbox=not is_ps5_session())
++                        return self._send(200, result)
++                    if path.endswith('/inspect'):
++                        result = smartoutfit.inspect(slot_bytes(slot), body.get('who'), body.get('slot'),
++                            body.get('target'), body.get('allowUntested', False), xbox=not is_ps5_session())
++                        return self._send(200, result)
++                    result = smartoutfit.generate(slot_bytes(slot), body.get('who'), body.get('prompt', ''),
++                        body.get('level', 'Extreme'), body.get('density', 100), body.get('slot'),
++                        body.get('locked', []), body.get('imageColor', ''), body.get('seed', 0),
++                        xbox=not is_ps5_session(), replace_id=body.get('replaceId'))
++                    return self._send(200, result)
++                except _fl.FeatureError as e:
++                    return self._send(200, {'refused': str(e), 'detail': getattr(e, 'detail', None)})
+             if path in ('/api/outfit-editor/check', '/api/outfit-editor/import'):   # nothing written
+                 import outfiteditor
+                 import featurelib as _fl
+diff --git a/ui/app.js b/ui/app.js
+index d46912b2..38149f59 100644
+--- a/ui/app.js
++++ b/ui/app.js
+@@ -1927,6 +1927,11 @@
+   }
+ 
+   async function act(path, body, after) {
++    if (path === '/api/discover' || path === '/api/console') {
++      S.localError = null;
++      toast(T('Finding a PS5 is not available in this iPhone build. You can still edit a local save.'), 'error');
++      return;
++    }
+     S.localError = null;
+     try {
+       const out = await api(path, body ?? {});
+@@ -3949,6 +3954,11 @@
+     pendingReturnAfterSave = false;
+     pickSay(null);
+     try {
++      const iosExport = location.hostname === '127.0.0.1' && window.webkit?.messageHandlers?.saveGarageLocalFileExport;
++      if (action === 'local-export' && iosExport) {
++        iosExport.postMessage(st.selectionId);
++        return;
++      }
+       const response = await fetch('/api/local-file?' + new URLSearchParams({selectionId: st.selectionId}), {cache: 'no-store'});
+       if (!response.ok) { let code; try { code = (await response.json()).error; } catch { /* no body */ } throw Object.assign(new Error(code), {code: code || 'request_failed'}); }
+       const file = new File([await response.blob()], current.inner, {type: 'application/octet-stream'});
+@@ -4351,6 +4361,13 @@
+   }
+ 
+   function viewPSConnect() {
++    if (!returnFile && onThisComputer() && document.documentElement.hasAttribute('data-sg-ios-preview')) {
++      const arabic = document.documentElement.lang === 'ar';
++      return `<section class="title-card st3-head sg-ios-local-start"><h1>${arabic ? 'افتح تخزينة من الآيفون' : 'Open a save on this iPhone'}</h1>
++        <p>${arabic ? 'اختر ملف تخزينة محلي للتعديل. الاتصال المباشر بالبلايستيشن غير متاح في هذه النسخة.' : 'Choose a local save to edit. Direct PlayStation connection is unavailable in this build.'}</p>
++        <div class="row"><button type="button" class="btn primary sg-ios-open-save" data-act="open-local-pick">${ic('folder')}${arabic ? 'فتح التخزينة من الملفات' : 'Open save from Files'}</button></div></section>
++        <div class="stack st3-body">${savesSafe(S.state)}${localFold()}${vodkaConnect()}</div>`;
++    }
+     const list = S.consoles, found = !!list?.length;
+     return `
+       <section class="title-card st3-head">${stepChip('connect', S.state)}<h1>Find your PS5</h1>
+@@ -5025,7 +5042,7 @@
+         <section class="panel">
+           <h2 class="h3">1. Upload your decrypted save</h2>
+           <p class="note">It must already be decrypted: a file like memory.dat or SARC0001, or an Xbox, VIctory or Whiplash save. This page does not decrypt saves.</p>
+-          <div class="row"><label class="btn primary file-btn">${ic('upload')}<span>Choose your save file</span><input type="file" data-local-open ${busy}></label></div>
++          <div class="row"><label class="btn primary file-btn">${ic('upload')}<span>Choose your save file</span><input type="file" id="ios-local-file" aria-label="Choose a file" data-local-open ${busy}></label></div>
+           <div data-pick-msg>${pickNote()}</div>
+         </section>
+         <details class="other-save adv st3-fold" data-keep="webGetSave" ${S.keep.webGetSave ? 'open' : ''}><summary>${ic('chevron-down')}How do I get a decrypted save?</summary><div class="adv-body">
+@@ -5418,6 +5435,7 @@
+       complete: pct != null ? `<span class="fig">${esc(`${nf2.format(pct)}% complete`)}</span>` : ''};
+     return `${supportNudge()}${vipNudge()}<section class="hub" aria-labelledby="hub-h"><h2 class="hub-h" id="hub-h">What do you want to change?</h2>
+       ${paCard(s)}
++      ${S.state.localEdit && !S.state.xboxCloudSession && window.MazenSmartTools ? window.MazenSmartTools.entry() : ""}
+       <ul class="hub-grid" role="list">${TASKS.map(([id, title, line, icon, tab, sub, counts]) => `
+         <li><button type="button" class="task${id === 'fix' ? ' is-fix' : ''}" data-act="tab" data-tab="${tab}"${sub ? ` data-sub="${sub}"` : ''} id="task-${id}" aria-describedby="task-${id}-d">
+           <span class="task-ic" aria-hidden="true">${ic(icon)}</span>
+@@ -7691,6 +7709,43 @@
+           if ('allowUntested' in opts) { if (opts.allowUntested) d.allowUntested = true; else delete d.allowUntested; }
+           if ('acknowledgeUnverified' in opts) d.acknowledgeUnverified = !!opts.acknowledgeUnverified; }
+         oeSet(f, who, slot, target); wdRender(false); },
++      // Smart Outfit only reads/validates candidate outfits here; the modern Wardrobe owns its unsaved draft.
++      // A suitable spare slot is used solely for the engine's in-memory round-trip check. Write chooses the actual slot.
++      smartOutfit: (bridge, from) => {
++        const f = file(), selection = S.state?.selectionId;
++        const context = () => JSON.stringify([S.state?.selectionId, file(), bridge.alive()]);
++        const start = context();
++        if (!f || !window.SGSmartOutfit || running() || !bridge.alive()) return;
++        const cFor = who => oeChar(f, who);
++        const slots = who => {
++          const c = cFor(who);
++          if (!c || c.problem) return [];
++          return c.slots.filter(x => x.listed !== false && !x.unknown && x.slot !== c.current?.slot
++            && !oeStaged(f, who, x.slot)).map(x => ({slot:x.slot, number:c.slots.indexOf(x)+1,
++            empty:oeFree(f,who,c,x), name:oeSlotLabel(c,x,f,who).name || ''}));
++        };
++        return window.SGSmartOutfit.open({
++          wardrobe:true, lang: () => document.documentElement.lang || 'en', context, who:bridge.who,
++          load: async () => { await oeLoad(f); }, character:cFor, slots,
++          before: who => bridge.before(who), pinned: who => bridge.pinned(who),
++          pic: (who,id) => /^[0-9a-f]{8}$/i.test(id) ? w3ePic(who,id,'sos-image') : '',
++          api: (path,body) => { if(context()!==start || running()) throw Error('Save selection changed or a write is running.'); return window.SGSmartOutfit.transport(path,{...body,file:f,selectionId:selection},()=>context()===start&&!running()); },
++          notify: msg => toast(msg,'error'),
++          preview: async (who,slot,fit) => {
++            if(context()!==start || running() || !slots(who).some(x=>x.slot===slot)) throw Error('Save selection changed.');
++            await bridge.preview(who,fit,async()=>{
++              if(context()!==start || running() || !slots(who).some(x=>x.slot===slot)) throw Error('Save selection changed.');
++              await bridge.wear(who,fit.target,fit.allowUntested,fit.locks);
++            });
++          },
++          stage: async (who,slot,target,allowUntested,manual,locks) => {
++            if(context()!==start || running() || !slots(who).some(x=>x.slot===slot))
++              throw Error('Save selection changed or validation slot unavailable.');
++            // No oeSet, saveSlot, /api/patch or NPC auto-equip: only the visible Wardrobe draft changes.
++            await bridge.wear(who,target,allowUntested,locks);
++          }
++        }, from);
++      },
+       lastCheck: () => OE.check[file()] || null,
+       // the save's outfit slots for Write to save (after outfitEditor()): number as the Outfit editor counts them, the
+       // name the game shows, whether it holds an outfit, is free for a new one, is changed in the edits, or Saved outfits
+@@ -9762,7 +9817,12 @@
+       }).join('');
+       return `<li class="wd-group${salon ? ' is-salon' : ''}" aria-hidden="true">${esc(groupName)}</li>${items}`;
+     }).join('');
+-    return wdBulkBar(s, who) + clPromo(s, who, 'clothing') + `<div class="wd-layout"><nav aria-label="Categories"><ul class="wd-cats">${cats}</ul></nav>
++    const iosCats = WD_STYLE_GROUPS.map(([groupName, ids]) =>
++      `<optgroup label="${esc(T(groupName))}">${ids.map(id => {
++        const n = id === 'tattoos' ? ttOffered(s.file, who) : wdOffered(s.file, who, id).length;
++        return `<option value="${esc(id)}"${id === catNow ? ' selected' : ''}>${esc(T(catLabel(id)))} · ${nf.format(n)}</option>`;
++      }).join('')}</optgroup>`).join('');
++    return wdBulkBar(s, who) + clPromo(s, who, 'clothing') + `<div class="wd-layout"><nav aria-label="Categories"><label class="sg-ios-classic-category"><select data-sg-ios-wd-cat aria-label="${esc(T('Categories'))}">${iosCats}</select></label><ul class="wd-cats">${cats}</ul></nav>
+         <div class="wd-main" id="wd-main">${wdMain(s, gunsHere)}</div></div>
+       ${wdLegend()}`;
+   }
+@@ -22015,7 +22075,7 @@
+   // 1.57.1 FIRST OPEN (Discord: "idk how to use in new ui"): a short card on how the studio works, on top of its sections
+   // until Got it (kept in localStorage, so once per computer), and again from the (i) button in the top bar
+   const ST_TIPS_KEY = 'save-garage-studio-tips', ST_TIPS_H = 'How the Car Editor Studio works';
+-  const stTipsOn = () => { if (ST.tips == null) { try { ST.tips = localStorage.getItem(ST_TIPS_KEY) !== '1'; } catch { ST.tips = true; } } return ST.tips; };
++  const stTipsOn = () => { if (ST.tips == null) { if (document.documentElement.hasAttribute('data-sg-ios-preview') && matchMedia('(max-width: 700px), (orientation: landscape) and (max-height: 580px)').matches) { ST.tips=false; return false; } try { ST.tips = localStorage.getItem(ST_TIPS_KEY) !== '1'; } catch { ST.tips = true; } } return ST.tips; };
+   const stTips = () => `<section class="st-tips" aria-labelledby="st-tips-h"><h4 class="st-gh"><span id="st-tips-h">${ic('info')}${esc(T(ST_TIPS_H))}</span>
+       <button type="button" class="st-chip st-gh-act st-tips-ok" data-act="st-tips-ok">${ic('check')}${esc(T('Got it'))}</button></h4>
+       <ul>${['Pick a car on the left. It is shown in 3D in the middle.',
+@@ -22987,7 +23047,7 @@
+     if (!s) return;
+     // EXPCODES' FORK: the high-quality studio's clicks (stActHq), and its buttons on this one
+     if (a !== 'st-enter' && a !== 'st-exit' && (ST.hqWay || ['st-addcar', 'st-why', 'st-carbon-at', 'st-chclose', 'st-chopen', 'st-dec', 'st-fav', 'st-gall', 'st-gcar', 'st-gclose', 'st-gno3d', 'st-gown', 'st-hand', 'st-help', 'st-hsec', 'st-hq-close', 'st-hq-go', 'st-hq-import', 'st-hq-later', 'st-hq-open', 'st-hq-path', 'st-liv-all', 'st-noop', 'st-rz-all', 'st-rz-roll', 'st-swmode'].includes(a)) && typeof stActHq === 'function') { stActHq(b); return; }
+-    const keepY = () => { const l = main.querySelector('.st .st-list'); ST.y = l ? l.scrollTop : 0; };
++    const keepY = () => { const l = main.querySelector(document.documentElement.hasAttribute('data-sg-ios-preview') && matchMedia('(max-width: 700px), (orientation: landscape) and (max-height: 580px)').matches ? '.st .st-panel' : '.st .st-list'); ST.y = l ? l.scrollTop : 0; };
+     if (a === 'st-enter') { stOpen(S.ga.sub, b.dataset.car); gaRender(); return; }
+     if (a === 'st-exit') {
+       ST.on = false; ST.slot = ''; ST.all = false; document.body.classList.remove('st-open');
+@@ -25862,7 +25922,7 @@
+   function stActHq(b) {
+     const a = b.dataset.act, s = slotOf(S.slot);
+     if (!s) return;
+-    const keepY = () => { const l = main.querySelector('.st .st-list'); ST.y = l ? l.scrollTop : 0; };
++    const keepY = () => { const l = main.querySelector(document.documentElement.hasAttribute('data-sg-ios-preview') && matchMedia('(max-width: 700px), (orientation: landscape) and (max-height: 580px)').matches ? '.st .st-panel' : '.st .st-list'); ST.y = l ? l.scrollTop : 0; };
+     if (a === 'st-enter') { ST.on = true; ST.slot = ''; ST.q = ''; S.ga.ge.want = true; if (b.dataset.car) S.ga.ge.sel = b.dataset.car; S.ga.sub = 'merge'; gaRender(); return; }
+     if (a === 'st-exit') { ST.on = false; ST.slot = ''; if (b.dataset.to === 'workbench') MMT.tab = 'donor'; else S.ga.sub = b.dataset.to === 'police' ? 'police' : 'mine'; document.body.classList.remove('st-open'); gaRender(); return; }
+     if (a === 'st-cat') { ST.g = false; ST.find = null; ST.all = false; ST.hand = ''; ST.dec = false; ST.light = ''; ST.cat = b.dataset.cat; ST.slot = ''; ST.ch = 0; ST.q = ''; ST.y = 0; geRefresh(); return; }
+@@ -26109,7 +26169,7 @@
+     E.look = JSON.parse(x.look); E.pm = JSON.parse(x.pm); if (x.ps === 'null') delete E.psLook; else E.psLook = JSON.parse(x.ps);
+     ST.mgFrom = x.mgFrom;
+     ST.pv = null;
+-    const l = main.querySelector('.st .st-list');
++    const l = main.querySelector(document.documentElement.hasAttribute('data-sg-ios-preview') && matchMedia('(max-width: 700px), (orientation: landscape) and (max-height: 580px)').matches ? '.st .st-panel' : '.st .st-list');
+     if (l) ST.y = l.scrollTop;
+     if (draw) geRefresh();
+     return true;
+@@ -26181,7 +26241,7 @@
+     if (!all && (!ST.hqWay || !el.matches?.('[data-st-q]'))) return;
+     if (all) {
+       // EXPCODES' FORK: SEARCH EVERY VEHICLE: two letters or more show the results in place of the section
+-      const was = ST.g, l = main.querySelector('.st .st-list');
++      const was = ST.g, l = main.querySelector(document.documentElement.hasAttribute('data-sg-ios-preview') && matchMedia('(max-width: 700px), (orientation: landscape) and (max-height: 580px)').matches ? '.st .st-panel' : '.st .st-list');
+       ST.gq = el.value; ST.g = pmNorm(ST.gq).length >= 2; ST.gOpen = ''; ST.gAll = false;
+       if (ST.g && !was) ST.gBack = l ? l.scrollTop : 0;
+       ST.y = ST.g ? 0 : ST.gBack || 0;
+@@ -26194,7 +26254,7 @@
+   // EXPCODES' FORK: SEARCH EVERY VEHICLE: back in the box with a word still in it, its results show again
+   document.addEventListener('focusin', e => {
+     if (!e.target.matches?.('[data-st-gq]') || ST.g || pmNorm(ST.gq).length < 2) return;
+-    const l = main.querySelector('.st .st-list');
++    const l = main.querySelector(document.documentElement.hasAttribute('data-sg-ios-preview') && matchMedia('(max-width: 700px), (orientation: landscape) and (max-height: 580px)').matches ? '.st .st-panel' : '.st .st-list');
+     ST.gBack = l ? l.scrollTop : 0; ST.g = true; ST.y = 0;
+     geRefresh();
+     main.querySelector('[data-st-gq]')?.focus({preventScroll: true});
+@@ -27370,7 +27430,7 @@
+     const host = main.querySelector('[data-ge3d-host]'), stOn = !!main.querySelector('.st');   // EXPCODES' FORK: CAR EDITOR STUDIO
+     document.body.classList.toggle('st-open', stOn);
+     rzMount();                                           // EXPCODES' FORK: the randomizer's own small view
+-    if (stOn) { const l = main.querySelector('.st .st-list'); if (l && !ST.pv && !ST.noY) l.scrollTop = ST.y || 0; requestAnimationFrame(() => GE.viewer?.resize?.());
++    if (stOn) { const l = main.querySelector(document.documentElement.hasAttribute('data-sg-ios-preview') && matchMedia('(max-width: 700px), (orientation: landscape) and (max-height: 580px)').matches ? '.st .st-panel' : '.st .st-list'); if (l && !ST.pv && !ST.noY) l.scrollTop = ST.y || 0; requestAnimationFrame(() => GE.viewer?.resize?.());
+       if (ST.findGo) { const f = main.querySelector('.st .st-opt.is-found, .st .st-swo.is-found'); if (f) { f.scrollIntoView({block: 'center'}); ST.findGo = false; } } }   // EXPCODES' FORK: SEARCH EVERY VEHICLE
+     if (host) { pmPin(); pmApply(); pmThumbs(); mmCarsKeep(); const pane = main.querySelector('.mm-pane'); if (pane) pane.scrollTop = MMT.y[pane.dataset.mmPane] || 0; }                   // EXPCODES' FORK: the pinned view and the search
+     if (!host) { geClose(); return; }
+@@ -27429,7 +27489,7 @@
+     GE.ctl?.abort();
+     const ctl = GE.ctl = new AbortController(), same = GE.key.split('|')[0] === car.id;
+     GE.busy = true; GE.err = false; GE.msg = 'Loading the 3D model…';
+-    const stY = () => { const l = main.querySelector('.st .st-list'); if (l) ST.y = l.scrollTop; };   // EXPCODES' FORK: the list stays where it is scrolled to
++    const stY = () => { const l = main.querySelector(document.documentElement.hasAttribute('data-sg-ios-preview') && matchMedia('(max-width: 700px), (orientation: landscape) and (max-height: 580px)').matches ? '.st .st-panel' : '.st .st-list'); if (l) ST.y = l.scrollTop; };   // EXPCODES' FORK: the list stays where it is scrolled to
+     stY(); geRefresh();
+     let done = () => {}, drawn = false;
+     try {
+@@ -27594,7 +27654,7 @@
+       if (it === car.v.paintFinish.item) delete g.finish[car.v.key]; else g.finish[car.v.key] = it;
+       const pm = pmStore(s.file, car, false);
+       if (pm) { for (const k of GE_FINISH_LAY) if (pm['mg:lt:' + k] && !pm['mg:lt:' + k].saved) delete pm['mg:lt:' + k]; pmDropEmpty(s.file, car); }
+-      if (ST.on && ST.hqWay) { const l = main.querySelector('.st .st-list'); ST.y = l ? l.scrollTop : 0; }
++      if (ST.on && ST.hqWay) { const l = main.querySelector(document.documentElement.hasAttribute('data-sg-ios-preview') && matchMedia('(max-width: 700px), (orientation: landscape) and (max-height: 580px)').matches ? '.st .st-panel' : '.st .st-list'); ST.y = l ? l.scrollTop : 0; }
+       gaTidy(s.file); gaRender(); return;
+     }
+     if (a === 'ge-siren-reset') {
+@@ -37227,7 +37287,32 @@
+     S.localError = null; S.saveAsk = null;
+     S.saving = {file: body.slot || null, at: Date.now()};
+     renderPending();
+-    return api(path, body).then(() => api('/api/state').then(onState).catch(() => { /* the next poll shows the job */ }), e => {
++    const sendSave = async () => {
++      if (path === '/api/patch' && S.state?.localEdit && body.selectionId) {
++        let live = false;
++        for (let attempt = 0; attempt < 3; attempt++) {
++          try {
++            const response = await fetch('/api/state?iosSaveCheck=' + Date.now() + '-' + attempt, {
++              cache: 'no-store', signal: AbortSignal.timeout(1800),
++            });
++            if (response.ok) {
++              const state = await response.json();
++              if (state.selectionId !== body.selectionId) {
++                throw Object.assign(new Error('The local save selection changed.'), {code: 'selection_changed'});
++              }
++              live = true;
++              break;
++            }
++          } catch (error) {
++            if (error?.code === 'selection_changed') throw error;
++          }
++          if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 250));
++        }
++        if (!live) throw new Error('The local iPhone engine did not respond. No save request was sent.');
++      }
++      return api(path, body);
++    };
++    return sendSave().then(() => api('/api/state').then(onState).catch(() => { /* the next poll shows the job */ }), e => {
+       const code = e?.code;                    // no code: fetch itself failed (Save Garage closed, or no answer in time)
+       S.localError = !code ? {code: 'request_failed', detail: String(e?.message || e || ''), at: Date.now()}
+         : code === 'forbidden' ? {code: 'save_page_old', detail: code, at: Date.now()}
+@@ -37625,6 +37710,13 @@
+     if (el.dataset.wdStory !== undefined) { S.wd.story = el.checked; wdRender(true); $('[data-wd-story]')?.focus(); }
+     if (el.dataset.wdGuns !== undefined) { S.wd.guns = el.checked; wdRender(true); $('[data-wd-guns]')?.focus(); }
+     if (el.dataset.wdWatch !== undefined) { S.wd.watch = el.checked; wdRender(true); $('[data-wd-watch]')?.focus(); }
++    if (el.dataset.sgIosWdCat !== undefined) {
++      const cat = el.value;
++      const button = Array.from(document.querySelectorAll('[data-act="wd-cat"]')).find(b => b.dataset.cat === cat);
++      if (button) button.click();
++      requestAnimationFrame(() => document.querySelector('[data-sg-ios-wd-cat]')?.focus({preventScroll:true}));
++      return;
++    }
+     if (el.dataset.wdGame !== undefined) { S.wd.game = el.checked; S.wd.limit = WD_PAGE; const m = $('#wd-main'), s = slotOf(S.slot); if (m && s) m.innerHTML = wdMain(s); $('[data-wd-game]')?.focus(); }
+     if (el.dataset.wdGunpick !== undefined) { S.wd.gun = el.value; S.wd.limit = WD_PAGE; S.wd.q = ''; const m = $('#wd-main'), s = slotOf(S.slot); if (m && s) m.innerHTML = wdMain(s); $('[data-wd-gunpick]')?.focus(); }
+     if (el.dataset.cardBack !== undefined) {         // a set ticked for Put one card per set back on the map (CARDS BACK)
+@@ -37748,6 +37840,28 @@
+     if (s) { e.preventDefault(); e.returnValue = ''; }
+   });
+ 
++
++  if (window.MazenSmartTools) {
++    window.MazenSmartTools.bind({
++      current() { const s = slotOf(S.slot); return s && S.state.localEdit && !S.state.xboxCloudSession
++        ? {file: s.file, selectionId: S.state.selectionId, dirty: dirty(s), busy: running() || !!S.saving} : null; },
++      api,
++      image(model) { const x = gaArt(model); return x ? 'art/vehicles/' + x[1] : ''; },
++      async commit(body) {
++        const s = slotOf(S.slot);
++        if (!s || s.file !== body.file || S.state.selectionId !== body.selectionId || dirty(s) || running() || S.saving)
++          throw Object.assign(new Error('selection_changed'), {code: 'selection_changed'});
++        S.saving = {file: s.file, at: Date.now()}; S.localError = null; S.saveAsk = null; renderPending();
++        try {
++          const r = await api('/api/mazen-smart/apply', body);
++          if (r?.refused) throw Object.assign(new Error(r.refused), {code: r.refused, detail:r.detail});
++          await api('/api/state').then(onState).catch(() => {});
++          return r;
++        } finally { S.saving = null; renderJob(); renderPending(); }
++      }
++    });
++  }
++
+   // ------------------------------------------------------------ start
+   const openHash = () => {
+     if (location.hash === '#usage') { S.manualView = 'usage'; S.mainKey = ''; renderMain(); renderStatus?.(); return; }
+diff --git a/ui/index.html b/ui/index.html
+index ebc32932..f97ddc12 100644
+--- a/ui/index.html
++++ b/ui/index.html
+@@ -1,8 +1,8 @@
+ <!doctype html>
+-<html lang="en">
++<html lang="en" data-sg-ios-preview>
+ <head>
+   <meta charset="utf-8">
+-  <meta name="viewport" content="width=device-width, initial-scale=1">
++  <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no">
+   <meta name="color-scheme" content="dark">
+   <meta name="theme-color" content="#0a0a0e">
+   <meta name="referrer" content="no-referrer">
+@@ -74,7 +74,13 @@
+   <script defer src="npcfaces.js"></script>
+   <script defer src="npcplaces.js"></script>
+   <script defer src="qr.js"></script>
++  <link rel="stylesheet" href="smart-outfit.css">
++  <script defer src="smart-outfit.js"></script>
++  <link rel="stylesheet" href="mazen-smart-tools.css">
++  <script defer src="mazen-smart-tools.js"></script>
+   <script defer src="app.js"></script>
++<link rel="stylesheet" href="ios-layout-preview.css">
++<link rel="stylesheet" href="mazen-car-studio.css">
+ </head>
+ <body>
+   <!-- sprite:start (icons from icons.svg: Lucide, ISC, see icons-LICENSE.txt; the GitHub and Discord marks from Simple Icons, CC0; gun, ammo, wardrobe/gear icons and the road signs drawn for Save Garage; the D-pad presses are Lucide's arrows with a heavier stroke, never mirrored) -->
+diff --git a/ui/wardrobe/browse.js b/ui/wardrobe/browse.js
+index 210ea166..38628a25 100644
+--- a/ui/wardrobe/browse.js
++++ b/ui/wardrobe/browse.js
+@@ -442,7 +442,9 @@ export function create(ctx = {}) {
+     const list = cats.filter(c => (have[c.id] || 0) > 0 || b.cat === c.id);
+     const out = [chip({attr: 'data-wdx-cat', val: 'all', label: 'Everything', count: all, on: b.cat === 'all', ic: icon(CAT_ICON.all)})];
+     for (const c of list) out.push(chip({attr: 'data-wdx-cat', val: c.id, label: c.label, count: now[c.id] || 0, on: b.cat === c.id, ic: icon(CAT_ICON[c.id] || 'tag'), dim: !now[c.id]}));
+-    return out.join('');
++    const options = [{id: 'all', label: 'Everything', count: all}, ...list.map(c => ({...c, count: now[c.id] || 0}))];
++    const picker = `<label class="sg-ios-category"><select data-sg-ios-category aria-label="${esc(tr('Categories'))}">${options.map(c => `<option value="${esc(c.id)}"${b.cat === c.id ? ' selected' : ''}>${esc(tr(c.label))} · ${n(c.count)}</option>`).join('')}</select></label>`;
++    return picker + out.join('');
+   }
+   function subsHtml() {
+     const b = B();
+@@ -1012,6 +1014,7 @@ export function create(ctx = {}) {
+     else if (e.key === 'Escape' && e.target.value) { e.preventDefault(); e.target.value = ''; setB({q: ''}); }
+   }
+   function onChange(e) {
++    if (e.target.matches('[data-sg-ios-category]')) { setCategory(e.target.value, 'all'); return; }
+     if (e.target.matches('[data-wdx-sort]')) { focusIdx = 0; scroller.scrollTop = 0; setB({sort: e.target.value}); }
+   }
+ 
+diff --git a/ui/wardrobe/index.js b/ui/wardrobe/index.js
+index 8356bd8e..f6bd95e3 100644
+--- a/ui/wardrobe/index.js
++++ b/ui/wardrobe/index.js
+@@ -109,6 +109,7 @@ function shellHtml(who, studio = false) {
+     <header class="wdx-bar" data-wdx-region="bar">
+       <button type="button" class="wdx-sb wdx-back" data-wdx-full-off aria-label="Back to the page">${icon('chevron-right')}</button>
+       <div class="wdx-who" role="group" aria-label="Lucia or Jason">${b('lucia')}${b('jason')}</div>
++      <button type="button" class="wdx-sb wdx-smart" data-wdx-smart aria-label="Smart Outfit Studio" title="Smart Outfit Studio" aria-haspopup="dialog" hidden>${icon('sparkles')}</button>
+       <button type="button" class="wdx-chars-b" data-wdx-chars aria-haspopup="dialog">${icon('user')}<span class="wdx-chars-bt">Play as another character</span>${exp}</button>
+       <span class="wdx-npc-tag" data-wdx-npc-tag hidden>${icon('user')}<span data-wdx-npc-tag-t></span></span>
+       <div class="wdx-bar-end">
+@@ -133,7 +134,12 @@ function shellHtml(who, studio = false) {
+     </header>
+     <section class="wdx-stage" data-wdx-region="stage" aria-label="3D view"></section>
+     <div class="wdx-split" data-wdx-split role="separator" tabindex="0" aria-orientation="vertical" aria-controls="wdx-side" aria-label="Resize Browse" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"><span aria-hidden="true"></span></div>
+-    <button type="button" class="wdx-grip" data-wdx-grip aria-label="Resize the panel" aria-expanded="true"><span aria-hidden="true"></span></button>
++    <div class="sg-ios-sheet-controls" role="group" aria-label="Wardrobe layout">
++      <button type="button" class="wdx-grip" data-wdx-grip aria-label="Resize the panel" aria-expanded="true"><span aria-hidden="true"></span></button>
++      <button type="button" class="sg-ios-sheet-mode" data-sg-ios-sheet="peek" aria-pressed="false">3D</button>
++      <button type="button" class="sg-ios-sheet-mode" data-sg-ios-sheet="half" aria-pressed="true">Split</button>
++      <button type="button" class="sg-ios-sheet-mode" data-sg-ios-sheet="full" aria-pressed="false">List</button>
++    </div>
+     <div class="wdx-side" id="wdx-side" data-wdx-side>
+       <div class="wdx-side-tabs" role="tablist" aria-label="Wardrobe panels" data-wdx-rove="side">${tab('browse', 'Browse', 'grid')}${src('other', 'NPC clothes', 'bag')}${src('police', 'Police', 'wanted')}${tab('looks', 'Outfits', 'hanger')}</div>
+       ${panel('browse', 'Browse', 'grid')}
+@@ -421,6 +427,7 @@ function applyUi(ctx) {
+   for (const b of qa(ctx, '[data-wdx-tab]')) b.setAttribute('aria-pressed', String(b.dataset.wdxTab === sh.dataset.wdxPanel));
+   const grip = q(ctx, '[data-wdx-grip]');
+   if (grip) grip.setAttribute('aria-expanded', String(sh.dataset.wdxSheet !== 'peek'));
++  for (const b of qa(ctx, '[data-sg-ios-sheet]')) b.setAttribute('aria-pressed', String(b.dataset.sgIosSheet === sh.dataset.wdxSheet));
+   if (ui.rail !== rail) ctx.store.set({ui: {...ui, rail}});            // the Looks module draws itself as the rail is
+   // a panel out of sight is out of the tab order too (the phone's other panel, a closed drawer)
+   const quick = sh.dataset.wdxQuick === 'true', shut = L === 'tablet' && !me.ui.drawer && !quick;
+@@ -939,6 +946,101 @@ async function setWho(ctx, who) {
+   ctx.browse.refresh();
+ }
+ 
++// Load exact verified hashes/states into the same unsaved store as manual clothing, as one Undo step.
++export function smartOutfitDraft(previous, target, allowUntested, locks = []) {
++  const hex = /^[0-9a-f]{8}$/i;
++  if (!previous || !target || !Array.isArray(target.kits) || !target.kits.length || target.kits.length > 60
++      || !hex.test(target.label || '') || !Number.isInteger(target.flag) || target.flag < 0 || target.flag > 999
++      || target.kits.some(k => !Array.isArray(k) || k.length !== 2 || !k.every(x => typeof x === 'string' && hex.test(x)))
++      || new Set(target.kits.map(k=>k[0])).size !== target.kits.length) throw Error('Invalid verified outfit');
++  const keep = new Set(locks);
++  return {...previous, label:target.label, flag:target.flag, allowUnwritten:!!target.allowUnwritten,
++    allowUntested:!!allowUntested, pieces:target.kits.map(([id,state])=>({id,state,hidden:false,pinned:keep.has(id)}))};
++}
++async function smartPreview(ctx, who, fit, accept, reopen, alive) {
++  const me=current, sh=shell(ctx), stage=ctx.region('stage');
++  if(!me || !sh || !stage || !alive() || me.smartPreview) throw Error('Wardrobe is unavailable');
++  const ar=ctx.host.lang?.()==='ar', t=(en,a)=>ar?a:en;
++  const oldQuick=sh.dataset.wdxQuick==='true', oldFull=me.ui.full;
++  const bar=document.createElement('div');bar.className='wdx-smart-previewbar';bar.setAttribute('role','group');
++  bar.innerHTML=''
++    +`<button type="button" data-smart-back>${t('Back','رجوع')}</button><strong>${t('3D preview only','معاينة 3D فقط')}</strong>`
++    +`<button type="button" data-smart-compare aria-pressed="false" disabled>${t('Before / after','قبل / بعد')}</button>`
++    +`<button type="button" data-smart-wear disabled>${t('Wear outfit','البس الطقم')}</button>`
++    +`<small role="status" data-smart-preview-status>${t('Loading models…','جاري تحميل المجسم…')}</small>`;
++  const status=bar.querySelector('[data-smart-preview-status]');
++  const compare=bar.querySelector('[data-smart-compare]'), wear=bar.querySelector('[data-smart-wear]');
++  me.smartPreview={bar};sh.dataset.wdxSmartPreview='true';sh.insertBefore(bar,stage);
++  const guard=()=>alive()&&me.smartPreview?.bar===bar;
++  // No write controls or garment editing while an uncommitted model is displayed.
++  const inert=[...sh.children].filter(x=>x!==stage&&x!==bar&&x.tagName!=='DIALOG').map(x=>[x,x.inert]);
++  for(const [x] of inert)x.inert=true;
++  if(oldQuick)setQuick(ctx,false,false); me.ui.full=true; applyUi(ctx);
++  const reInert=()=>{for(const [x] of inert)x.inert=true;};reInert();
++  let before=false,busy=true,leaving=false;
++  const targetPieces=fit.target.kits.map(([id,state])=>({id,state,hidden:false}));
++  const draw=async()=>{
++    const showing=before?ctx.store.outfit(who).pieces:targetPieces;
++    await ctx.viewer.dress(showing);
++    if(!guard())return;
++    const actual=new Set((ctx.viewer.stats?.().pieces||[]).filter(x=>!x.hidden).map(x=>x.id));
++    const missing=showing.filter(x=>!x.hidden&&!actual.has(x.id)).length;
++    status.textContent=!ctx.viewer.three?.()?t('3D assets unavailable. The outfit list is still valid.','المجسم غير متاح الآن؛ قائمة القطع لا تزال متاحة.')
++      :missing?t(`Some pieces have no loaded 3D model (${missing}).`,`بعض القطع لا يتوفر مجسمها (${missing}).`)
++      :before?t('Before · original draft, not changed','قبل · اللبسة السابقة دون تعديل'):t('After · not applied or saved','بعد · لم يُركّب أو يُحفظ');
++    if(!fit.canWear)status.textContent+=' '+t('Confirm experimental warning in Studio before wearing.','أكد التنبيه التجريبي في الاستوديو قبل اللبس.');
++  };
++  async function leave(use, again=true){
++    if(!guard()||leaving||(use&&busy))return;
++    leaving=true;busy=true;compare.disabled=wear.disabled=true;
++    try{if(use)await accept();}
++    catch(err){ctx.host.toast?.(String(err.message||err),'error');leaving=false;busy=false;compare.disabled=false;wear.disabled=!fit.canWear;return;}
++    finally{if(guard()&&busy){/* cleanup below after successful transition */}}
++    if(!guard())return;
++    me.smartPreview=null;delete sh.dataset.wdxSmartPreview;bar.remove();
++    for(const [x,was] of inert)x.inert=was;
++    me.ui.full=oldFull;if(oldQuick)setQuick(ctx,true,false);applyUi(ctx);
++    if(!oldQuick) await ctx.viewer.dress(ctx.store.outfit(ctx.store.get().who).pieces);
++    if(!use&&again&&alive())reopen();
++  }
++  bar.querySelector('[data-smart-back]').onclick=()=>leave(false);
++  compare.onclick=async()=>{if(busy||!guard())return;busy=true;compare.disabled=wear.disabled=true;before=!before;compare.setAttribute('aria-pressed',String(before));try{await draw();}catch{status.textContent=t('Preview unavailable','المعاينة غير متاحة');}finally{busy=false;compare.disabled=false;wear.disabled=!fit.canWear;}};
++  wear.onclick=()=>{if(fit.canWear)leave(true,false);};
++  try{
++    if(ctx.store.get().who!==who)await setWho(ctx,who);
++    else await ctx.viewer.setCharacter(who);
++    if(guard()&&!leaving){await draw();if(guard())ctx.viewer.camera('full');}
++  }catch(err){if(guard())status.textContent=t('Could not load 3D assets. You can return to Studio.','تعذر تحميل المجسم، يمكنك الرجوع للاستوديو.');}
++  finally{if(guard()&&!leaving){busy=false;compare.disabled=false;wear.disabled=!fit.canWear;}}
++}
++function openSmartOutfit(ctx, from) {
++  const me = current;
++  if (!me || !ctx.host.smartOutfit || me.smartPreview) return;
++  const file = ctx.host.file?.();
++  const alive = () => current === me && ctx.host.file?.() === file && !!file;
++  const before = who => ctx.store.outfit(who).pieces.map(p => ({id:p.id,state:p.state}));
++  const pinned = who => {
++    const ids = new Set(ctx.store.outfit(who).pieces.filter(p=>p.pinned).map(p=>p.id));
++    return ctx.builder.target(who).kits.filter(k=>ids.has(k[0]));
++  };
++  const reopen=()=>openSmartOutfit(ctx,from);
++  ctx.host.smartOutfit({
++    alive, before, pinned, who:()=>ctx.store.get().who,
++    preview:(who,fit,accept)=>smartPreview(ctx,who,fit,accept,reopen,alive),
++    wear: async (who,target,allowUntested,locks) => {
++      if(!alive()) throw Error('Wardrobe changed. Reopen Studio.');
++      if(!['lucia','jason'].includes(who)) throw Error('Invalid character');
++      const next=smartOutfitDraft(ctx.store.outfit(who),target,allowUntested,locks);
++      if(ctx.store.get().who!==who) await setWho(ctx,who);
++      if(!alive()) throw Error('Wardrobe changed. Reopen Studio.');
++      ctx.store.commit(next,{who,label:'Smart outfit'});
++      ctx.store.set({selected:null,hover:null});
++      const ar=ctx.host.lang?.()==='ar';
++      snack(ctx,ar?'تم تركيب الطقم للمعاينة • احفظه بزر Write':'Outfit worn for preview • use Write to save','ok');
++    }
++  },from);
++}
++
+ // 1.60.0 (editpremade): the page's Change it in the Outfit editor on a saved outfit (a ready-made one such as SWAT too)
+ // while the preview is on: host.takeEdit() hands that outfit over once ({who, slot, label, flag, allowUnwritten, kits}),
+ // and it becomes the character's draft in that same outfit slot (one undo step), so Write to save puts the changes
+@@ -976,8 +1078,9 @@ function gripHandlers(ctx, grip) {
+     if (!s.moved) return;
+     e.preventDefault();
+     grip.dataset.wdxDragged = '1';
++    setTimeout(() => { delete grip.dataset.wdxDragged; }, 350);
+     const h = s.h - (e.clientY - s.y), vh = window.innerHeight || 844;
+-    setSheet(ctx, h < vh * 0.24 ? 'peek' : h < vh * 0.5 ? 'half' : 'full');
++    setSheet(ctx, h < vh * 0.18 ? 'peek' : h < vh * 0.43 ? 'half' : 'full');
+   };
+   grip.addEventListener('pointerdown', down);
+   grip.addEventListener('pointermove', move);
+@@ -1001,6 +1104,7 @@ export async function mount(root, host = {}) {
+   ctx.css('shell.css');
+   if (host.studio) ctx.css('studio.css');
+   const sh = shell(ctx);
++  const smartButton=q(ctx,'[data-wdx-smart]'); if(smartButton) smartButton.hidden=!host.smartOutfit || !!host.demo || !host.file?.();
+   if (sh && typeof window !== 'undefined') sh.dataset.wdxLayout = layoutFor(window.innerWidth || 1280);
+   const loaded = await Promise.all(MODULES.map(n => import(`./${n}.js${v}`)));
+   if (current !== me) return {ctx, update() {}, unmount() {}};          // unmounted while loading
+@@ -1063,6 +1167,8 @@ export async function mount(root, host = {}) {
+     if (st) { sideTab(ctx, st); return; }
+     if (t.closest?.('button[data-wdx-quick]')) { setQuick(ctx, sh.dataset.wdxQuick !== 'true'); return; }   // (the shell carries data-wdx-quick too)
+     if (t.closest?.('[data-wdx-classic]')) { host.close?.(); return; }
++    const smart = t.closest?.('[data-wdx-smart]');
++    if (smart) { openSmartOutfit(ctx, smart); return; }
+     if (t.closest?.('[data-wdx-undo]')) { ctx.builder.undo(); return; }
+     if (t.closest?.('[data-wdx-redo]')) { ctx.builder.redo(); return; }
+     if (t.closest?.('[data-wdx-snack-undo]')) { ctx.builder.undo(); q(ctx, '[data-wdx-snack]').hidden = true; return; }
+@@ -1098,6 +1204,8 @@ export async function mount(root, host = {}) {
+       if (sh.dataset.wdxLayout === 'phone' && !me.ui.full) { me.ui.full = true; ctx.prefs.set('full', true); }
+       openPanel(ctx, tab.dataset.wdxTab); applyUi(ctx); return;
+     }
++    const sheetMode = t.closest?.('[data-sg-ios-sheet]');
++    if (sheetMode && sh.dataset.wdxFull === 'true') { setSheet(ctx, sheetMode.dataset.sgIosSheet); applyUi(ctx); return; }
+     const grip = t.closest?.('[data-wdx-grip]');
+     if (grip) {
+       if (grip.dataset.wdxDragged) { delete grip.dataset.wdxDragged; return; }

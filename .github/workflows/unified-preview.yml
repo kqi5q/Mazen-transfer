@@ -1,7 +1,7 @@
 name: MAZEN-ST Unified Preview IPA
 on:
   push:
-    branches: [unified-preview, upstream-preview, vehicle-layout-preview]
+    branches: [unified-preview, upstream-preview, vehicle-layout-preview, save-garage-170-preview]
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,21 +13,26 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
+          repository: NotHGM/save-garage
+          ref: 322b478444895c471fb9e559d1b7aa5b8788d4ab
+          path: garage-source
+      - uses: actions/checkout@v4
+        with:
           repository: kqi5q/SaveGarage-iOS
           ref: 8a2a1e0692a3a74361514d9a7a75c70cbfb0db4f
-          path: garage-source
+          path: ios-port-source
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
       - run: python -m pip install pytest playwright 'cryptography>=41,<45' 'psutil>=7,<8'
-      - run: python unified/tools/stage_garage.py garage-source
+      - run: python unified/tools/stage_garage_170.py garage-source ios-port-source
       - run: python unified/tests/test_bridge.py garage-source
       - run: python unified/tests/test_copy_feature.py garage-source
       - working-directory: garage-source
-        run: python -m pytest -q tests/test_lookshape_170.py tests/test_nikohash_693.py tests/test_eyecolour_patch_mazen.py
+        run: python -m pytest -q tests/test_lookshape_170.py tests/test_nikohash_693.py tests/test_eyecolour_patch_168.py tests/test_eyecolour_170.py
       - working-directory: garage-source
         run: |
-          python -m pytest -q tests/test_smart_outfit.py tests/test_modded_looks.py tests/test_wardrobe3d_builder.py tests/test_garage_mods.py tests/test_money_cash.py tests/test_consumables.py
+          python -m pytest -q tests/test_smart_outfit.py tests/test_modded_looks.py tests/test_wardrobe3d_builder.py tests/test_garage_mods.py tests/test_money_cash.py tests/test_consumables.py tests/test_bodypaint_170.py tests/test_windowtint_170.py tests/test_outfitdrawing_170.py tests/test_mapbuilder_170.py tests/test_mapbuilder_race_170.py tests/test_mapbuilder_ui_170.py tests/test_policelook_170.py tests/test_policeparts_170.py tests/test_policewear_170.py tests/test_sharedrive_170.py
           PYTHONPATH=engine:tests:vendor python ios_port/tests/smart_outfit_save_http.py
           node ios_port/tests/smart_outfit_draft.test.mjs
       - name: Test Smart Tools
@@ -38,6 +43,7 @@ jobs:
             python -m playwright install --with-deps chromium
             PYTHONPATH=garage-source/tests python unified/tests/mazen_smart_http.py garage-source/ios_port/src/garagemobile/upstream --browser
             PYTHONPATH=garage-source/tests python unified/tests/test_car_studio_layout.py garage-source/ios_port/src/garagemobile/upstream
+            python garage-source/ios_port/tests/smart_outfit_browser.py
           fi
   ios:
     runs-on: macos-26
@@ -46,9 +52,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
+          repository: NotHGM/save-garage
+          ref: 322b478444895c471fb9e559d1b7aa5b8788d4ab
+          path: garage-source
+      - uses: actions/checkout@v4
+        with:
           repository: kqi5q/SaveGarage-iOS
           ref: 8a2a1e0692a3a74361514d9a7a75c70cbfb0db4f
-          path: garage-source
+          path: ios-port-source
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -60,7 +71,7 @@ jobs:
           patch --batch --forward -d source/GarlicTransfer-main/ios -p1 < unified/tools/ios-save-picker.patch
           python unified/tools/prepare_transfer.py source/GarlicTransfer-main/ios
           python -m pip install 'briefcase==0.3.26' 'cryptography>=41,<45' 'psutil>=7,<8' pytest
-          python unified/tools/stage_garage.py garage-source
+          python unified/tools/stage_garage_170.py garage-source ios-port-source
           xcodebuild -version
           # Verified upstream universal binary avoids long Homebrew source builds.
           curl -fL --retry 2 --max-time 120 https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"
@@ -122,15 +133,15 @@ jobs:
           test "$(xcrun lipo -archs "$APP/Frameworks/Python.framework/Python")" = "arm64"
           mkdir -p Payload
           ditto "$APP" "Payload/$(basename "$APP")"
-          ditto -c -k --keepParent Payload MAZEN-ST-Unified-Preview6.ipa
-          unzip -tq MAZEN-ST-Unified-Preview6.ipa
-          shasum -a 256 MAZEN-ST-Unified-Preview6.ipa > MAZEN-ST-Unified-Preview6.sha256
+          ditto -c -k --keepParent Payload MAZEN-ST-Unified-Preview7.ipa
+          unzip -tq MAZEN-ST-Unified-Preview7.ipa
+          shasum -a 256 MAZEN-ST-Unified-Preview7.ipa > MAZEN-ST-Unified-Preview7.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: MAZEN-ST-Unified-Preview6
+          name: MAZEN-ST-Unified-Preview7
           path: |
-            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview6.ipa
-            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview6.sha256
+            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview7.ipa
+            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview7.sha256
           if-no-files-found: error
       - name: Launch unified app on iPhone simulator and verify editor commit
         working-directory: source/GarlicTransfer-main/ios

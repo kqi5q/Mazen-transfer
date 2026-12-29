@@ -37,6 +37,10 @@ with tempfile.TemporaryDirectory() as td:
         return json.loads(result)
     proc,base=start()
     try:
+        assert req('/api/local-garlic-backups',auth=False)[0]==403
+        assert j('/api/local-garlic-backups')=={'available':False}
+        for forbidden in ('/api/local-garlic-backups/upload','/api/local-garlic-backups/restore','/api/velocity/settings'):
+            assert req(forbidden,b'{}')[0]==403
         assert req('/api/mazen/open?name=SARC0007&binding='+bid,raw,auth=False)[0]==403
         assert req('/api/mazen/open?name=../SARC0007&binding='+bid,raw)[0]==400
         code,res=req('/api/mazen/open?name=SARC0007&binding='+bid,raw)
