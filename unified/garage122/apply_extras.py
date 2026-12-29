@@ -84,3 +84,31 @@ patch('app.js',[
       lastCheck: () => OE.check[file()] || null,''')])
 shutil.copy2(here/'mazen-extras.js',ui/'wardrobe/mazen-extras.js')
 print('Approved colour-only draft, Arabic search, outfit photo, piece evidence report and paired outfit suggestions applied')
+
+# New builder labels are genuine localized strings in every upstream language.
+# The custom Arabic/English overlay still owns its visible UI localization.
+translations={
+ 'ar':('غرفة القياس','قطع متناسقة'),
+ 'de':('Umkleidekabine','Passendes Kleidungsstück finden'),
+ 'es':('Probador','Buscar una prenda a juego'),
+ 'fr':('Cabine d’essayage','Trouver une pièce assortie'),
+ 'hu':('Próbafülke','Hozzáillő ruhadarab keresése'),
+ 'it':('Camerino','Trova un capo da abbinare'),
+ 'ja':('試着室','合わせるアイテムを探す'),
+ 'ko':('피팅룸','어울리는 의상 찾기'),
+ 'nl':('Paskamer','Bijpassend kledingstuk zoeken'),
+ 'pl':('Przymierzalnia','Znajdź pasujący element'),
+ 'pt-BR':('Provador','Encontrar peça que combine'),
+ 'ru':('Примерочная','Подобрать подходящую вещь'),
+ 'tr':('Deneme kabini','Uyumlu parça bul'),
+ 'vi':('Phòng thử đồ','Tìm món đồ phù hợp'),
+ 'zh-CN':('试衣间','寻找搭配单品'),
+ 'zh-TW':('試衣間','尋找搭配單品'),
+}
+import json
+for code,(fitting,matching) in translations.items():
+    path=ui/'i18n'/f'{code}.json'
+    data=json.loads(path.read_text(encoding='utf-8'))
+    data.setdefault('Fitting room',fitting)
+    data.setdefault('Match a piece',matching)
+    path.write_text(json.dumps(data,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')

@@ -123,8 +123,17 @@ final class UnifiedImportUITests:XCTestCase {
         let remove=app.buttons["smart-remove-EncryptFixture.zip"]
         scrollTo(remove)
         XCTAssertTrue(remove.waitForExistence(timeout:15));remove.tap()
-        let delete=app.buttons["smart-confirm-trash"]
-        XCTAssertTrue(delete.waitForExistence(timeout:10));delete.tap()
+        // iOS 26 SwiftUI mirrors the accessible destructive button inside its parent.
+        // Scope to the actual confirmation sheet and require its visible, enabled control.
+        let sheet=app.sheets.matching(NSPredicate(format:"label == %@ OR label == %@", "Move this archive to Trash?","حذف التخزينة من تخزيناتي؟")).firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout:10),"The real Trash confirmation must be displayed")
+        let matches=sheet.buttons.matching(identifier:"smart-confirm-trash")
+        let candidates=matches.allElementsBoundByIndex.filter { $0.exists && $0.isHittable && $0.isEnabled }
+        guard let delete=candidates.last else {
+            XCTFail("No hittable confirmation button in the active Trash sheet")
+            return
+        }
+        delete.tap()
         let trash=app.buttons["smart-trash"]
         scrollTo(trash,direction:false)
         XCTAssertTrue(trash.waitForExistence(timeout:20));trash.tap()
