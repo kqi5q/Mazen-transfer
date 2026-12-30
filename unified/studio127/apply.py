@@ -1,5 +1,5 @@
 from pathlib import Path
-import sys,shutil
+import sys,shutil,subprocess
 root=Path(sys.argv[1]); here=Path(__file__).parent
 shutil.copyfile(here/'MazenStudio.swift',root/'App/MazenStudio.swift')
 shutil.copyfile(here/'StudioMotion.swift',root/'App/StudioMotion.swift')
@@ -101,4 +101,5 @@ a='        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon'
 assert s.count(a)==1
 s=s.replace(a,a+'\n        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "'+' '.join('StudioIcon'+str(n) for n in [1,4,7,8,9,10,11,12,13,14,15,16])+'"\n        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES')
 p.write_text(s)
-print('Studio 127 native integration applied.')
+subprocess.run([sys.executable,str(here/'library128.py'),str(root)],check=True)
+print('Studio 128 native integration applied.')
