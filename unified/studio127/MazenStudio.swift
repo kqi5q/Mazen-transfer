@@ -92,8 +92,114 @@ struct StudioBackdrop: View {
     }
 }
 
-/// The real TabView remains responsible for the five independent navigation stacks.
-/// This custom bar only changes selection. It reserves its own height so content stays tappable.
+/// A small articulated sprite rig. Draw contiguous strips with the head
+/// leaning independently while the lower hands stay attached to the tab rim.
+private struct StudioMascotRig:View {
+    let mascot:StudioMascot
+    let pose:StudioMotionPose
+    var body:some View {
+        Canvas { context,size in
+            let art=context.resolve(Image(mascot.asset))
+            guard art.size.width>0,art.size.height>0 else{return}
+            let fit=min(CGFloat(50)/art.size.width,CGFloat(46)/art.size.height)
+            let width=art.size.width*fit*CGFloat(pose.stretchX)
+            let height=art.size.height*fit*CGFloat(pose.stretchY)
+            let bottom=size.height+CGFloat(pose.offset)
+            let top=bottom-height
+            let bands=14
+            for n in 0..<bands {
+                let mid=(Double(n)+0.5)/Double(bands)
+                let weight=StudioMotionPose.headWeight(at:mid)
+                let dx=CGFloat(pose.lean*weight)
+                let sx=CGFloat(1+pose.headStretch*weight)
+                let rowWidth=width*sx
+                var strip=context
+                let y0=top+height*CGFloat(n)/CGFloat(bands)
+                let y1=top+height*CGFloat(n+1)/CGFloat(bands)
+                strip.clip(to:Path(CGRect(x:0,y:y0-0.18,width:size.width,height:y1-y0+0.36)))
+                strip.draw(art,in:CGRect(x:(size.width-rowWidth)/2+dx,y:top,width:rowWidth,height:height))
+            }
+        }
+        .frame(width:60,height:76)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+}
+
+/// Selected tab only: its new identity starts the climb from below. The
+/// opaque icon masks the torso, then a narrow foreground strip lets the paws
+/// overlap its upper edge. No horizontal matched-geometry sticker travel.
+@MainActor private struct StudioCompanionSlot:View {
+    let mascot:StudioMascot
+    let symbol:String
+    let tint:Color
+    let themeEnabled:Bool
+    let active:Bool
+    let reduceMotion:Bool
+    let scheme:ColorScheme
+    @State private var start=Date()
+    @State private var entering=true
+    @State private var moving=true
+    @State private var direction:Double=1
+
+    private var icon:some View {
+        let surface=themeEnabled ? mascot.surface(scheme):Color(uiColor:.secondarySystemBackground)
+        return Image(systemName:symbol).font(.system(size:19,weight:.semibold))
+            .foregroundStyle(tint).frame(width:48,height:34)
+            .background {
+                RoundedRectangle(cornerRadius:11)
+                    .fill(surface.mixSafe(with:tint,amount:scheme == .dark ? 0.23:0.12))
+                    .overlay(RoundedRectangle(cornerRadius:11).strokeBorder(tint.opacity(0.48),lineWidth:1))
+            }
+    }
+    var body:some View {
+        TimelineView(.animation(minimumInterval:1.0/30.0,paused:!moving || !active || reduceMotion)){ timeline in
+            let t=max(0,timeline.date.timeIntervalSince(start))
+            let pose:StudioMotionPose = !moving || !active || reduceMotion ? .rest :
+                (entering ? StudioMotionPose.entry(t):StudioMotionPose.idle(t,direction:direction))
+            ZStack(alignment:.bottom) {
+                Color.clear.frame(height:76)
+                StudioMascotRig(mascot:mascot,pose:pose)
+                    .mask(alignment:.top){Rectangle().frame(height:49)}
+                icon
+                // Grip strip: only the very top of the selected icon is in
+                // front of it. The symbol and label remain uncovered.
+                StudioMascotRig(mascot:mascot,pose:pose)
+                    .mask(alignment:.top){
+                        VStack(spacing:0){
+                            Color.clear.frame(height:42)
+                            Rectangle().frame(width:48,height:7)
+                        }
+                    }
+            }
+        }
+        .task(id:"\(active)-\(reduceMotion)") {
+            // Short animation bursts, not an endless 30fps loop.
+            guard active,!reduceMotion else{moving=false;return}
+            entering=true
+            start=Date()
+            moving=true
+            do {try await Task.sleep(for:.seconds(StudioMotionPose.entryDuration))}
+            catch{return}
+            moving=false
+            while !Task.isCancelled {
+                do {try await Task.sleep(for:.seconds(3.8+Double(mascot.id%4)*0.35))}
+                catch{return}
+                guard !Task.isCancelled else{return}
+                direction = -direction
+                entering=false
+                start=Date()
+                moving=true
+                do {try await Task.sleep(for:.seconds(StudioMotionPose.idleDuration))}
+                catch{return}
+                moving=false
+            }
+        }
+    }
+}
+
+/// The original navigation stacks and accessibility remain responsible for
+/// real tab selection; the companion has no gesture or hit-testing layer.
 @MainActor struct StudioTabBar:View {
     @Binding var tab:MobileTab
     @ObservedObject var appearance:StudioAppearance
@@ -103,8 +209,7 @@ struct StudioBackdrop: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
-    @Namespace private var flight
-    @State private var peek=false
+    @State private var tapSerial=0
     private func title(_ key:MobileTab)->String {
         switch key {
         case .home:return arabic ? "الرئيسية" : "Home"
@@ -129,31 +234,25 @@ struct StudioBackdrop: View {
         HStack(spacing:0) {
             ForEach(MobileTab.allCases,id:\.self) { key in
                 Button {
-                    if reduceMotion {tab=key}
-                    else {withAnimation(.spring(response:0.38,dampingFraction:0.82)){tab=key}}
+                    // Navigate immediately, even during a climb. The new
+                    // selected slot starts from the bottom, not the old slot.
+                    tapSerial &+= 1
+                    tab=key
                 } label:{
                     VStack(spacing:2) {
                         ZStack(alignment:.bottom) {
-                            // Reserved area keeps the companion above the icon rather than over its label.
-                            Color.clear.frame(height:61)
+                            Color.clear.frame(height:76)
                             if tab == key {
-                                Image(mascot.asset)
-                                    .resizable().scaledToFit().frame(width:42,height:37)
-                                    .matchedGeometryEffect(id:"companion",in:flight)
-                                    .offset(y:peek && !reduceMotion && phase == .active ? -30 : -25)
-                                    .accessibilityHidden(true).allowsHitTesting(false)
+                                StudioCompanionSlot(mascot:mascot,symbol:symbol(key),tint:tint,
+                                    themeEnabled:appearance.activeTheme != nil,active:phase == .active,
+                                    reduceMotion:reduceMotion,scheme:scheme)
+                                    .id("\(key.rawValue)-\(mascot.id)-\(tapSerial)")
+                            } else {
+                                Image(systemName:symbol(key)).font(.system(size:19,weight:.regular))
+                                    .foregroundStyle(Color.secondary).frame(width:48,height:34)
                             }
-                            Image(systemName:symbol(key)).font(.system(size:19,weight:tab == key ? .semibold : .regular))
-                                .foregroundStyle(tab == key ? tint : Color.secondary)
-                                .frame(width:48,height:32)
-                                .background {
-                                    if tab == key {
-                                        RoundedRectangle(cornerRadius:11).fill(tint.opacity(scheme == .dark ? 0.19 : 0.10))
-                                            .overlay(RoundedRectangle(cornerRadius:11).strokeBorder(tint.opacity(0.4),lineWidth:1))
-                                    }
-                                }
                             if key == .settings && hasUpdate {
-                                Circle().fill(.red).frame(width:7,height:7).offset(x:18,y:-25)
+                                Circle().fill(.red).frame(width:7,height:7).offset(x:18,y:-27)
                             }
                         }
                         Text(title(key)).font(.caption2.weight(tab == key ? .semibold : .regular))
@@ -172,18 +271,6 @@ struct StudioBackdrop: View {
                     .ignoresSafeArea(edges:.bottom)
             }
             .accessibilityElement(children:.contain)
-            .task(id:"\(phase == .active)-\(tab.rawValue)-\(reduceMotion)") {
-                peek=false
-                guard phase == .active,!reduceMotion else{return}
-                while !Task.isCancelled {
-                    try? await Task.sleep(for:.seconds(12))
-                    if Task.isCancelled {return}
-                    withAnimation(.easeInOut(duration:0.32)){peek=true}
-                    try? await Task.sleep(for:.milliseconds(650))
-                    if Task.isCancelled {return}
-                    withAnimation(.easeInOut(duration:0.32)){peek=false}
-                }
-            }
     }
 }
 

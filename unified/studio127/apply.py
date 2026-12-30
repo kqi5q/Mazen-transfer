@@ -2,6 +2,7 @@ from pathlib import Path
 import sys,shutil
 root=Path(sys.argv[1]); here=Path(__file__).parent
 shutil.copyfile(here/'MazenStudio.swift',root/'App/MazenStudio.swift')
+shutil.copyfile(here/'StudioMotion.swift',root/'App/StudioMotion.swift')
 shutil.copyfile(here/"StudioUITests.swift",root/"UITests/StudioUITests.swift")
 p=root/'App/GarlicTransferApp.swift';s=p.read_text()
 def rep(a,b):

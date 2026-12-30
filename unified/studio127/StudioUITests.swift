@@ -57,4 +57,26 @@ final class StudioUITests:XCTestCase {
         XCTAssertTrue(app.buttons["studio-hero"].waitForExistence(timeout:10))
         XCTAssertTrue(app.buttons["studio-hero"].label.uppercased().contains("NOVA"))
     }
+    func testClimbNavigationDoesNotBlockTaps() throws {
+        let app=XCUIApplication(); app.launch()
+        let home=app.buttons["studio-tab-home"]
+        let smart=app.buttons["studio-tab-smart"]
+        let activity=app.buttons["studio-tab-activity"]
+        XCTAssertTrue(home.waitForExistence(timeout:15))
+        home.tap()
+        XCTAssertTrue(home.isSelected)
+        smart.tap()
+        XCTAssertTrue(smart.isSelected)
+        XCTAssertTrue(app.buttons["unified-import-file"].waitForExistence(timeout:10))
+        let snap=XCTAttachment(screenshot:app.screenshot())
+        snap.name="companion-grip-my-saves";snap.lifetime = .keepAlways;add(snap)
+        activity.tap()
+        XCTAssertTrue(activity.isSelected)
+        smart.tap()
+        XCTAssertTrue(smart.isSelected)
+        XCTAssertTrue(app.buttons["unified-import-file"].waitForExistence(timeout:10))
+        home.tap()
+        XCTAssertTrue(home.isSelected)
+        XCTAssertTrue(app.buttons["studio-hero"].waitForExistence(timeout:10))
+    }
 }
