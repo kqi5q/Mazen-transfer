@@ -202,3 +202,67 @@ rep('        let remove=app.buttons["smart-remove-EncryptFixture.zip"]','''     
 rep('        scrollTo(remove)\n        XCTAssertTrue(remove.waitForExistence(timeout:15));remove.tap()','        scrollTo(remove,direction:false)\n        XCTAssertTrue(remove.waitForExistence(timeout:15));remove.tap()')
 p.write_text(s)
 print("Build128: compact archive rows, physical right swipe, protected whole archive trash, stable reload, UI regression applied.")
+
+# Build129: use a real confirmation sheet with explicit cancel/confirm controls.
+# iOS 26 action sheets may omit a visible cancel action (popover adaptation).
+p=root/'App/UnifiedGarage.swift'
+s=p.read_text()
+a=s.index('        .confirmationDialog(l("حذف التخزينة من تخزيناتي؟"')
+b=s.index('        .sheet(isPresented:$showTrash)',a)
+s=s[:a]+'''        .sheet(isPresented:Binding(get:{!deleting.isEmpty},set:{if !$0 {deleting=[]}})) {
+            let selected=deleting
+            VStack(alignment:.leading,spacing:16) {
+                Text(l("حذف التخزينة من تخزيناتي؟","Move this archive to Trash?"))
+                    .font(.title2.bold()).accessibilityIdentifier("smart-trash-title")
+                ScrollView {
+                    VStack(alignment:.leading,spacing:8) {
+                        ForEach(selected) {archive in
+                            Text(archive.name).font(.headline)
+                        }
+                        Text(l("ستُنقل التخزينة كاملة بكل ملفاتها إلى السلة. يمكن استرجاعها؛ الأصل في الملفات وPS5 لا يتغير.","The whole archive, including its member files, moves to Trash. Recover it later; original Files and PS5 remain unchanged."))
+                            .foregroundStyle(.secondary)
+                    }.frame(maxWidth:.infinity,alignment:.leading)
+                }
+                Button(role:.destructive) {
+                    chosen.subtract(selected.map(\\.id))
+                    deleting=[]
+                    Task{for archive in selected {await library.removeFromLibrary(archive)}}
+                } label:{
+                    Text(l("نقل إلى سلة المحذوفات","Move to Trash")).frame(maxWidth:.infinity)
+                }.buttonStyle(.borderedProminent).tint(.red)
+                    .disabled(selected.isEmpty).accessibilityIdentifier("smart-confirm-trash")
+                Button {deleting=[]} label:{
+                    Text(l("إلغاء","Cancel")).frame(maxWidth:.infinity)
+                }.buttonStyle(.bordered).accessibilityIdentifier("smart-cancel-trash")
+            }.padding(24)
+            .presentationDetents([.medium,.large])
+            .presentationDragIndicator(.visible)
+        }
+'''+s[b:]
+p.write_text(s)
+p=root/'UITests/UnifiedImportUITests.swift'
+s=p.read_text()
+a=s.index('        let dialog=app.sheets.matching(')
+b=s.index('        XCTAssertTrue(swipeSlot.waitForExistence',a)
+s=s[:a]+'''        let cancel=app.buttons["smart-cancel-trash"]
+        if !cancel.waitForExistence(timeout:3) {
+            let swipeButtons=app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@", "smart-swipe-remove-"))
+            guard let button=swipeButtons.allElementsBoundByIndex.first(where:{$0.exists && $0.isHittable}) else {
+                XCTFail("Right swipe did not expose an archive trash action");return
+            }
+            button.tap()
+        }
+        XCTAssertTrue(cancel.waitForExistence(timeout:10) && cancel.isHittable)
+        XCTAssertTrue(app.staticTexts["smart-trash-title"].exists)
+        XCTAssertTrue(app.buttons["smart-confirm-trash"].exists)
+        XCTAssertTrue(app.staticTexts["EncryptFixture.zip"].exists,"Confirmation must identify the archive")
+        cancel.tap()
+'''+s[b:]
+a=s.index('        // iOS 26 SwiftUI mirrors')
+b=s.index('        delete.tap()',a)
+s=s[:a]+'''        let delete=app.buttons["smart-confirm-trash"]
+        XCTAssertTrue(app.staticTexts["smart-trash-title"].waitForExistence(timeout:10))
+        XCTAssertTrue(delete.waitForExistence(timeout:10) && delete.isHittable && delete.isEnabled)
+'''+s[b:]
+p.write_text(s)
+print("Build129: explicit reversible archive confirmation and cancel/restore UI test.")
