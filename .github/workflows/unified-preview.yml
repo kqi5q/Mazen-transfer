@@ -1,7 +1,7 @@
 name: MAZEN-ST Unified Preview IPA
 on:
   push:
-    branches: [unified-preview, upstream-preview, vehicle-layout-preview, save-garage-170-preview, mobile-121-preview, wardrobe-122-preview, expansion-123-preview, garlic-0433-preview, garlic-0435-preview, wardrobe-126-preview, studio-127-preview, studio-128-preview, studio-129-preview]
+    branches: [unified-preview, upstream-preview, vehicle-layout-preview, save-garage-170-preview, mobile-121-preview, wardrobe-122-preview, expansion-123-preview, garlic-0433-preview, garlic-0435-preview, wardrobe-126-preview, studio-127-preview, studio-128-preview, studio-129-preview, garlic-0437-preview]
   workflow_dispatch:
 permissions:
   contents: read
@@ -152,15 +152,15 @@ jobs:
           test "$(xcrun lipo -archs "$APP/Frameworks/Python.framework/Python")" = "arm64"
           mkdir -p Payload
           ditto "$APP" "Payload/$(basename "$APP")"
-          ditto -c -k --keepParent Payload MAZEN-ST-Unified-Preview16.ipa
-          unzip -tq MAZEN-ST-Unified-Preview16.ipa
-          shasum -a 256 MAZEN-ST-Unified-Preview16.ipa > MAZEN-ST-Unified-Preview16.sha256
+          ditto -c -k --keepParent Payload MAZEN-ST-Unified-Preview17.ipa
+          unzip -tq MAZEN-ST-Unified-Preview17.ipa
+          shasum -a 256 MAZEN-ST-Unified-Preview17.ipa > MAZEN-ST-Unified-Preview17.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: MAZEN-ST-Unified-Preview16
+          name: MAZEN-ST-Unified-Preview17
           path: |
-            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview16.ipa
-            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview16.sha256
+            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview17.ipa
+            source/GarlicTransfer-main/ios/MAZEN-ST-Unified-Preview17.sha256
           if-no-files-found: error
       - name: Launch unified app on iPhone simulator and verify editor commit
         working-directory: source/GarlicTransfer-main/ios
