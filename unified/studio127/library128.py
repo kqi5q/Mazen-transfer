@@ -266,3 +266,63 @@ s=s[:a]+'''        let delete=app.buttons["smart-confirm-trash"]
 '''+s[b:]
 p.write_text(s)
 print("Build129: explicit reversible archive confirmation and cancel/restore UI test.")
+
+# Fix the second presentation after cancelling a swipe action.
+# Give each confirmation an independent identity and keep the visible
+# delete button in its own row, not in a swipeable multi-button HStack.
+p=root/'App/UnifiedGarage.swift'
+s=p.read_text()
+rep('    @State private var deleting:[SmartSaveArchive]=[]','''    private struct TrashRequest:Identifiable {
+        let id=UUID()
+        let archives:[SmartSaveArchive]
+    }
+    @State private var trashRequest:TrashRequest?
+    private func requestTrash(_ archives:[SmartSaveArchive]) {
+        guard !archives.isEmpty else{return}
+        trashRequest=TrashRequest(archives:archives)
+    }''')
+s=s.replace('deleting=[archive]','requestTrash([archive])')
+rep('deleting=library.archives.filter{chosen.contains($0.id)}','requestTrash(library.archives.filter{chosen.contains($0.id)})')
+rep('''            Button(role:.destructive){requestTrash([archive])} label:{
+                Image(systemName:"trash").font(.title3)
+                    .frame(width:44,height:44).contentShape(Rectangle())
+            }.buttonStyle(.borderless).foregroundStyle(.red)
+                .accessibilityLabel(l("حذف من تخزيناتي","Remove from My saves"))
+                .accessibilityIdentifier("smart-remove-"+archive.name)
+''','')
+rep('''                    archiveHeader(archive)
+                    let editable''','''                    archiveHeader(archive)
+                    Button {requestTrash([archive])} label:{
+                        Label(l("حذف من تخزيناتي","Remove from My saves"),systemImage:"trash")
+                            .foregroundStyle(.red)
+                            .frame(maxWidth:.infinity,minHeight:44,alignment:.leading)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityIdentifier("smart-remove-"+archive.name)
+                    let editable''')
+rep('''        .sheet(isPresented:Binding(get:{!deleting.isEmpty},set:{if !$0 {deleting=[]}})) {
+            let selected=deleting''','''        .sheet(item:$trashRequest) { request in
+            let selected=request.archives''')
+rep('''                    deleting=[]
+                    Task{for archive in selected''','''                    trashRequest=nil
+                    Task{for archive in selected''')
+rep('''                Button {deleting=[]} label:{''','''                Button {trashRequest=nil} label:{''')
+p.write_text(s)
+p=root/'UITests/UnifiedImportUITests.swift'
+s=p.read_text()
+rep('''        cancel.tap()
+        XCTAssertTrue(swipeSlot.waitForExistence''','''        cancel.tap()
+        XCTAssertEqual(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"exists == false"),object:cancel)],timeout:10),.completed,"Cancellation must dismiss the sheet")
+        XCTAssertTrue(swipeSlot.waitForExistence''')
+rep('''        XCTAssertTrue(remove.waitForExistence(timeout:15));remove.tap()
+        let delete=app.buttons["smart-confirm-trash"]
+        XCTAssertTrue(app.staticTexts["smart-trash-title"].waitForExistence(timeout:10))''','''        XCTAssertTrue(remove.waitForExistence(timeout:15) && remove.isHittable);remove.tap()
+        let delete=app.buttons["smart-confirm-trash"]
+        guard app.staticTexts["smart-trash-title"].waitForExistence(timeout:10) else {
+            let att=XCTAttachment(string:app.debugDescription)
+            att.name="Header trash action hierarchy";att.lifetime = .keepAlways;add(att)
+            let shot=XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+            shot.name="Header trash action screenshot";shot.lifetime = .keepAlways;add(shot)
+            XCTFail("The visible archive delete row must open confirmation");return
+        }''')
+p.write_text(s)
+print("Build129 follow-up: independent trash sheet identity and separate visible archive action.")
