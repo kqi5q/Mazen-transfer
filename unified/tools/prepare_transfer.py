@@ -145,3 +145,4 @@ subprocess.run([sys.executable,str(Path(__file__).resolve().parents[1]/'garlic-u
 subprocess.run([sys.executable,str(Path(__file__).resolve().parents[1]/'garlic-upstream-v0435/apply_limits.py'),str(root)],check=True)
 
 subprocess.run([sys.executable,str(Path(__file__).resolve().parents[1]/'studio127/apply.py'),str(root)],check=True)
+subprocess.run([sys.executable,str(Path(__file__).resolve().parents[1]/'experimental127/apply.py'),str(root)],check=True)
