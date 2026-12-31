@@ -709,7 +709,7 @@
 +        try? AVAudioSession.sharedInstance().setCategory(.playback,mode:.moviePlayback,options:[.mixWithOthers])
 +        try? AVAudioSession.sharedInstance().setActive(true)
 +        let layer=AVSampleBufferDisplayLayer()
-+        layer.videoGravity=.resizeAspectFill
++        layer.videoGravity = .resizeAspectFill
 +        layer.frame=CGRect(x:0,y:0,width:320,height:180)
 +        displayLayer=layer
 +        if let window=UIApplication.shared.connectedScenes.compactMap({$0 as? UIWindowScene}).first?.windows.first {
