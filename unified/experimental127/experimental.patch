@@ -1,0 +1,800 @@
+--- a/App/UnifiedGarage.swift
++++ b/App/UnifiedGarage.swift
+@@ -661,7 +661,7 @@
+         let picker=UIDocumentPickerViewController(forOpeningContentTypes:folder ? [.folder] : [.zip,.data],asCopy:!folder)
+         // The multi-select Open/Add confirmation path can stall inside iOS/LiveContainer.
+         // One provider URL at a time, copied by the system; local batch selection is separate.
+-        picker.allowsMultipleSelection=false
++        picker.allowsMultipleSelection=true
+         picker.delegate=context.coordinator
+         let imports=FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("Imports",isDirectory:true)
+         try? FileManager.default.createDirectory(at:imports,withIntermediateDirectories:true)
+@@ -876,6 +876,12 @@
+             ForEach(library.archives.filter{archiveLabels123.matches($0,archiveQuery123) && (!onlyFavorites123 || archiveLabels123.favorite($0))}) {archive in
+                 Section {
+                     Text("\(archive.fileCount) files • r\(archive.revision) • \(archive.changedPaths.count) changed").font(.caption).foregroundStyle(.secondary)
++                        .swipeActions(edge:.trailing,allowsFullSwipe:false) {
++                            Button(role:.destructive){deleting=[archive]} label:{
++                                Label(l("حذف","Delete"),systemImage:"trash")
++                            }.tint(.red)
++                            .accessibilityIdentifier("smart-swipe-delete-"+archive.name)
++                        }
+                     ForEach(archive.slots) {slot in
+                         Button {Task{await library.edit(slot)}} label:{
+                             VStack(alignment:.leading,spacing:5) {
+@@ -887,6 +893,12 @@
+                         }.disabled(!slot.supported || !slot.name.hasPrefix("SARC"))
+                           .accessibilityIdentifier("unified-slot-"+slot.name)
+                           .id(slot.id)
++                          .swipeActions(edge:.trailing,allowsFullSwipe:false) {
++                              Button(role:.destructive){deleting=[archive]} label:{
++                                  Label(l("حذف","Delete"),systemImage:"trash")
++                              }.tint(.red)
++                              .accessibilityIdentifier("smart-swipe-delete-"+slot.name)
++                          }
+                     }
+                     if !archive.changedPaths.isEmpty {
+                         DisclosureGroup(l("الملفات المعدلة","Changed files")) {
+--- a/App/MazenStudio.swift
++++ b/App/MazenStudio.swift
+@@ -60,6 +60,8 @@
+         id=value.id
+         UserDefaults.standard.set(id,forKey:"mazen.studio.id")
+         enabled=true
++        followsTheme=true
++        followsIcon=true
+         // Only ask iOS for icon changes from explicit user selections, not on launch.
+         if followsIcon { changeIcon(value.icon) }
+     }
+@@ -71,6 +73,13 @@
+         }
+         guard app.alternateIconName != name else {iconStatus="unchanged";return}
+         changingIcon=true
++        iconStatus=nil
++        Task { @MainActor [weak self] in
++            try? await Task.sleep(for:.seconds(5))
++            guard let self,self.changingIcon else{return}
++            self.changingIcon=false
++            self.iconStatus="failed"
++        }
+         app.setAlternateIconName(name) { [weak self] error in
+             Task { @MainActor in
+                 self?.changingIcon=false
+@@ -100,11 +109,14 @@
+     let arabic:Bool
+     let hasUpdate:Bool
+     let fallbackTint:Color
++    var status:String?=nil
+     @Environment(\.colorScheme) private var scheme
+     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+     @Environment(\.scenePhase) private var phase
+     @Namespace private var flight
+     @State private var peek=false
++    @State private var popped=false
++    @State private var bob=false
+     private func title(_ key:MobileTab)->String {
+         switch key {
+         case .home:return arabic ? "الرئيسية" : "Home"
+@@ -137,10 +149,20 @@
+                             // Reserved area keeps the companion above the icon rather than over its label.
+                             Color.clear.frame(height:61)
+                             if tab == key {
++                                if let status,!status.isEmpty {
++                                    Text(status).font(.caption2.weight(.semibold)).lineLimit(1)
++                                        .padding(.horizontal,7).padding(.vertical,3)
++                                        .background(Capsule().fill(.ultraThinMaterial))
++                                        .overlay(Capsule().strokeBorder(tint.opacity(0.35),lineWidth:1))
++                                        .offset(y:-62).accessibilityHidden(true).allowsHitTesting(false)
++                                }
+                                 Image(mascot.asset)
+                                     .resizable().scaledToFit().frame(width:42,height:37)
+                                     .matchedGeometryEffect(id:"companion",in:flight)
+-                                    .offset(y:peek && !reduceMotion && phase == .active ? -30 : -25)
++                                    .scaleEffect(reduceMotion || popped ? 1 : 0.55,anchor:.bottom)
++                                    .rotationEffect(.degrees(!reduceMotion && bob ? 3 : -3),anchor:.bottom)
++                                    .offset(y:reduceMotion ? -25 : (popped ? (peek ? -34 : -29) + (bob ? -2 : 1) : 4))
++                                    .opacity(reduceMotion || popped ? 1 : 0.25)
+                                     .accessibilityHidden(true).allowsHitTesting(false)
+                             }
+                             Image(systemName:symbol(key)).font(.system(size:19,weight:tab == key ? .semibold : .regular))
+@@ -172,16 +194,28 @@
+                     .ignoresSafeArea(edges:.bottom)
+             }
+             .accessibilityElement(children:.contain)
+-            .task(id:"\(phase == .active)-\(tab.rawValue)-\(reduceMotion)") {
++            .task(id:"\(phase == .active)-\(tab.rawValue)-\(reduceMotion)-\(mascot.id)") {
+                 peek=false
++                bob=false
++                popped=reduceMotion
+                 guard phase == .active,!reduceMotion else{return}
++                // Pop out from behind the newly selected tab icon, then keep
++                // the companion gently alive without covering the label.
++                try? await Task.sleep(for:.milliseconds(90))
++                if Task.isCancelled {return}
++                withAnimation(.spring(response:0.42,dampingFraction:0.58)){popped=true}
++                var cycle=0
+                 while !Task.isCancelled {
+-                    try? await Task.sleep(for:.seconds(12))
++                    try? await Task.sleep(for:.milliseconds(1400))
+                     if Task.isCancelled {return}
+-                    withAnimation(.easeInOut(duration:0.32)){peek=true}
+-                    try? await Task.sleep(for:.milliseconds(650))
+-                    if Task.isCancelled {return}
+-                    withAnimation(.easeInOut(duration:0.32)){peek=false}
++                    cycle += 1
++                    withAnimation(.easeInOut(duration:0.55)){bob.toggle()}
++                    if cycle % 6 == 0 {
++                        withAnimation(.easeInOut(duration:0.32)){peek=true}
++                        try? await Task.sleep(for:.milliseconds(650))
++                        if Task.isCancelled {return}
++                        withAnimation(.easeInOut(duration:0.32)){peek=false}
++                    }
+                 }
+             }
+     }
+@@ -191,7 +225,17 @@
+     @ObservedObject var appearance:StudioAppearance
+     let arabic:Bool
+     @Environment(\.colorScheme) private var scheme
++    @State private var exportedIcon:URL?
+     private func l(_ ar:String,_ en:String)->String {arabic ? ar : en}
++    @MainActor private func exportIcon() {
++        let mascot=appearance.mascot
++        let view=Image(mascot.preview).resizable().scaledToFill().frame(width:1024,height:1024).clipped()
++        let renderer=ImageRenderer(content:view)
++        renderer.scale=1
++        guard let image=renderer.uiImage,let data=image.pngData() else{return}
++        let url=FileManager.default.temporaryDirectory.appendingPathComponent("MAZEN-ST-\(mascot.name)-icon.png")
++        do {try data.write(to:url,options:.atomic);exportedIcon=url} catch {exportedIcon=nil}
++    }
+     private var status:String {
+         switch appearance.iconStatus {
+         case "unsupported":return l("تغيير أيقونة الشاشة الرئيسية غير متاح في بيئة التثبيت الحالية. الثيم والشخصية يعملان داخل التطبيق.","Home screen icon changes are unavailable in this installation. The in-app theme and mascot still work.")
+@@ -220,6 +264,17 @@
+                     Spacer()
+                     Button(l("الأيقونة الأصلية","Original icon")){appearance.changeIcon(nil)}
+                 }.buttonStyle(.bordered).disabled(appearance.changingIcon)
++                Button {exportIcon()} label:{
++                    Label(l("حفظ صورة أيقونة الشخصية","Save companion icon image"),systemImage:"square.and.arrow.down")
++                }.buttonStyle(.bordered)
++                .accessibilityIdentifier("studio-export-icon")
++                if let exportedIcon {
++                    ShareLink(item:exportedIcon) {
++                        Label(l("مشاركة صورة الأيقونة","Share icon image"),systemImage:"square.and.arrow.up")
++                    }.buttonStyle(.borderedProminent)
++                    Text(l("في LiveContainer احفظ الصورة ثم اخترها أيقونة لاختصار التطبيق من إعدادات LiveContainer أو الاختصارات.","In LiveContainer, save the image, then choose it as the app shortcut icon in LiveContainer or Shortcuts settings."))
++                        .font(.caption).foregroundStyle(.secondary)
++                }
+                 LazyVGrid(columns:[GridItem(.adaptive(minimum:100),spacing:11)],spacing:11) {
+                     ForEach(StudioMascot.all) { mascot in
+                         Button {
+@@ -259,3 +314,43 @@
+         set {self[StudioMascotKey.self]=newValue}
+     }
+ }
++
++struct TransferAssistantCard:View {
++    let arabic:Bool
++    let consoleReady:Bool
++    let paired:Bool
++    let backendReady:Bool
++    let busy:Bool
++    var backgroundReady:Bool=false
++    var enableBackground:()->Void={}
++    private func l(_ ar:String,_ en:String)->String {arabic ? ar : en}
++    var body:some View {
++        VStack(alignment:.leading,spacing:10) {
++            Label(l("مساعد النقل","Transfer assistant"),systemImage:"checklist").font(.headline)
++            step(consoleReady,l("اختر جهاز PS5","Choose your PS5"))
++            step(paired,l("اقترن بالجهاز","Pair the console"))
++            step(backendReady,l("جهّز GarlicSaves أو العامل المحلي","Prepare GarlicSaves or the local worker"))
++            step(!busy,l("اختر التخزينة وابدأ النقل","Choose a save and start transfer"))
++            Divider()
++            Label(l("وضع الخلفية: ابدأ النقل أو التنزيل، ثم اطلع وتابع TikTok أو أي تطبيق. بنحاول نكمل بالخلفية ونعلمك إذا خلص أو احتاجك ترجع.","Background mode: start the transfer, then leave and use TikTok or any app. We will try to continue in the background and notify you when done or if you need to return."),
++                  systemImage:"moon.zzz.fill").font(.caption).foregroundStyle(.secondary)
++            Button {enableBackground()} label:{
++                Label(backgroundReady ? l("الخلفية والتنبيهات مفعلة","Background and notifications enabled") : l("تفعيل الخلفية والتنبيهات","Enable background and notifications"),
++                      systemImage:backgroundReady ? "checkmark.circle.fill" : "bell.badge").frame(maxWidth:.infinity)
++            }.buttonStyle(.bordered).disabled(backgroundReady)
++            Button {MazenFloatingWindow.shared.start(status:busy ? l("جارٍ نقل التخزينة","Transferring save") : l("جاهز للنقل","Ready to transfer"),progress:busy ? 0.35 : 0)} label:{
++                Label(l("تشغيل النافذة الصغيرة والجزيرة الديناميكية","Start floating window and Dynamic Island"),systemImage:"rectangle.on.rectangle").frame(maxWidth:.infinity)
++            }.buttonStyle(.borderedProminent)
++            Label(l("قبل الرفع: اختر Saved Data فقط واترك Copy Console Settings دون تحديد، واحتفظ بنسخة أصلية.","Before upload: choose Saved Data only, leave Copy Console Settings unchecked, and keep an original backup."),
++                  systemImage:"exclamationmark.shield").font(.caption).foregroundStyle(.secondary)
++        }.padding(14).frame(maxWidth:.infinity,alignment:.leading)
++        .background(RoundedRectangle(cornerRadius:18).fill(Color.secondary.opacity(0.10)))
++        .accessibilityIdentifier("transfer-assistant")
++    }
++    private func step(_ done:Bool,_ title:String)->some View {
++        HStack(spacing:8) {
++            Image(systemName:done ? "checkmark.circle.fill" : "circle").foregroundStyle(done ? .green : .secondary)
++            Text(title).font(.subheadline)
++        }
++    }
++}
+--- a/App/GarlicTransferApp.swift
++++ b/App/GarlicTransferApp.swift
+@@ -1457,7 +1457,9 @@
+         do {try persist()} catch {items[i]=item;throw error}
+         reportQueueItem(id,"Submitting…")
+         do {
+-            let job=try await api.submit(operation:item.operation,account:item.account,file:file,key:key)
++            let job=try await api.submit(operation:item.operation,account:item.account,file:file,key:key,report:{[weak self] message in
++                await self?.reportQueueItem(id,message)
++            })
+             items[i].job=job;items[i].phase="known"
+             try persist()
+             reportQueueItem(id,"Accepted")
+@@ -1469,8 +1471,14 @@
+             reportQueueItem(id,"Waiting for rate limit")
+             throw error
+         } catch let error as WorkerError {
++            // Invalid input and staged-upload failures happen before the
++            // job-creation POST, so the item can safely return to pending.
+             if case .http(let code,_) = error,[400,401,403,413,415,422].contains(code) {
+                 items[i].phase="pending";try persist()
++            } else if case .invalid = error {
++                items[i].phase="pending";try persist()
++            } else if case .uploadPreparationFailed = error {
++                items[i].phase="pending";try persist()
+             }
+             throw error
+         }
+@@ -1966,7 +1974,7 @@
+         .id(studio.enabled)
+         .safeAreaInset(edge:.bottom,spacing:0) {
+             if studio.enabled {
+-                StudioTabBar(tab:$tab,appearance:studio,arabic:mazenExtrasArabic,hasUpdate:updates.updateAvailable,fallbackTint:accent)
++                StudioTabBar(tab:$tab,appearance:studio,arabic:mazenExtrasArabic,hasUpdate:updates.updateAvailable,fallbackTint:accent,status:model.pairing ? (mazenExtrasArabic ? "جارٍ الاقتران" : "Pairing") : model.searching ? (mazenExtrasArabic ? "أبحث عن PS5" : "Finding PS5") : model.busy ? (mazenExtrasArabic ? "جارٍ الشغل" : "Working") : nil)
+             }
+         }
+         .tint(accent)
+@@ -2143,6 +2151,7 @@
+                 Button {showMazenGlobalSearch=true} label:{
+                     Label(mazenExtrasArabic ? "بحث في أقسام التطبيق" : "Search app sections",systemImage:"magnifyingglass").frame(maxWidth:.infinity)
+                 }.buttonStyle(.bordered)
++                TransferAssistantCard(arabic:mazenExtrasArabic,consoleReady:model.selectedConsole != nil,paired:model.selectedIsPaired,backendReady:model.backendReady,busy:model.busy,backgroundReady:model.backgroundWork && model.transferNotifications,enableBackground:{model.setBackgroundWork(true);model.setTransferNotifications(true)})
+                 panel {
+                     if usesEBT { EBTRadar(searching:model.searching,connected:model.selectedConsole != nil) }
+                     HStack(alignment:.top,spacing:12) {
+--- a/App/SaveDocumentPicker.swift
++++ b/App/SaveDocumentPicker.swift
+@@ -15,7 +15,7 @@
+         let picker=UIDocumentPickerViewController(forOpeningContentTypes:folders ? [.folder] : [.data,.zip],asCopy:!folders)
+         // Avoid the multi-select Open confirmation path that can stall on iOS.
+         // The local ZIP browser supports batch selection.
+-        picker.allowsMultipleSelection = false
++        picker.allowsMultipleSelection = true
+         picker.delegate=context.coordinator
+         return picker
+     }
+--- a/Sources/GarlicCore/Worker.swift
++++ b/Sources/GarlicCore/Worker.swift
+@@ -4,7 +4,7 @@
+ #endif
+ 
+ public enum WorkerError: Error, LocalizedError {
+-    case invalid(String), http(Int, String), ambiguousSubmission, submissionUnconfirmed(String), expired
++    case invalid(String), http(Int, String), ambiguousSubmission, submissionUnconfirmed(String), expired, uploadPreparationFailed(String)
+     public var errorDescription: String? {
+         switch self {
+         case .invalid(let reason): return reason
+@@ -12,6 +12,7 @@
+         case .ambiguousSubmission: return "Job submission could not be confirmed. Check the GarlicSaves dashboard before retrying, the server may have accepted it."
+         case .submissionUnconfirmed(let detail): return "Job submission unconfirmed (\(detail)). Check GarlicSaves dashboard before retrying."
+         case .expired: return "Operation timed out. A known job can be resumed without submitting it again."
++        case .uploadPreparationFailed(let detail): return "Save upload preparation failed. No job was submitted. \(detail)"
+         }
+     }
+ }
+@@ -117,9 +118,21 @@
+     private let origin:URL
+     private let localDeriver:(@Sendable (Data,Data,Date) async throws -> DerivedKeys)?
+     public static let maxInput = 80 * 1024 * 1024
+-    public init(origin:URL=OnlineNetworkSettings.defaultOrigin,proxy:OnlineNetworkSettings.Proxy?=nil,localDeriver:(@Sendable (Data,Data,Date) async throws -> DerivedKeys)?=nil) {
++    // GarlicSaves staged-upload chunk size, matching GarlicTransfer.
++    public static let chunkSize = 10 * 1024 * 1024
++    // MAZEN-ST keeps its existing 80 MiB ceiling, but sends inputs above
++    // one chunk through GarlicSaves staged uploads instead of one large
++    // multipart request. GarlicTransfer's hosted client uses the same
++    // protocol and threshold; its iOS client uses the same endpoints.
++    public static func usesChunkedUpload(size: Int) -> Bool {
++        size > chunkSize && size <= maxInput
++    }
++    public convenience init(origin:URL=OnlineNetworkSettings.defaultOrigin,proxy:OnlineNetworkSettings.Proxy?=nil,localDeriver:(@Sendable (Data,Data,Date) async throws -> DerivedKeys)?=nil) {
++        self.init(origin:origin,proxy:proxy,localDeriver:localDeriver,configuration:.ephemeral)
++    }
++    init(origin:URL,proxy:OnlineNetworkSettings.Proxy?=nil,localDeriver:(@Sendable (Data,Data,Date) async throws -> DerivedKeys)?=nil,configuration config:URLSessionConfiguration) {
+         self.origin=origin;self.localDeriver=localDeriver
+-        let config = URLSessionConfiguration.ephemeral; config.timeoutIntervalForRequest = 60; config.timeoutIntervalForResource = 180; config.httpCookieStorage = nil; config.urlCache = nil
++        config.timeoutIntervalForRequest = 60; config.timeoutIntervalForResource = 180; config.httpCookieStorage = nil; config.urlCache = nil
+         config.urlCredentialStorage=nil
+         OnlineNetworkSettings.apply(proxy,to:config)
+         session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+@@ -192,7 +205,7 @@
+         throw WorkerError.expired
+     }
+     public static func multipart(operation: Operation, account: String, filename: String, input: Data, boundary: String) throws -> Data {
+-        guard !input.isEmpty, input.count <= maxInput else { throw WorkerError.invalid("Select one nonempty input up to 80 MiB. Larger and chunked uploads are not supported in this prototype.") }
++        guard !input.isEmpty, input.count <= maxInput else { throw WorkerError.invalid("Select one nonempty input up to 80 MiB.") }
+         if operation != .decrypt && !AccountID.valid(account) { throw WorkerError.invalid("Enter exactly 16 hexadecimal Account ID characters.") }
+         var fields = [("operation",operation.rawValue),("platform","ps5")]
+         if operation == .decrypt { fields.append(("include_sce_sys","true")) } else { fields.append(("account_id",account.lowercased())) }
+@@ -201,12 +214,30 @@
+         for (name,value) in fields { add("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n") }
+         add("--\(boundary)\r\nContent-Disposition: form-data; name=\"files\"; filename=\"\(safeName)\"\r\nContent-Type: application/octet-stream\r\n\r\n"); body.append(input); add("\r\n--\(boundary)--\r\n"); return body
+     }
+-    public func submit(operation: Operation, account: String, file: URL, key: String) async throws -> Job {
++    public func submit(operation: Operation, account: String, file: URL, key: String, report: @escaping @Sendable (String) async -> Void = {_ in}) async throws -> Job {
+         let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+         guard size > 0, size <= Self.maxInput else { throw WorkerError.invalid("Input must be between 1 byte and 80 MiB") }
++        guard operation == .decrypt || AccountID.valid(account) else { throw WorkerError.invalid("Enter exactly 16 hexadecimal Account ID characters.") }
+         let boundary = "GarlicIOS-\(UUID().uuidString)"; var req = request("api/v1/jobs", method: "POST", key: key)
+         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+-        req.httpBody = try Self.multipart(operation: operation, account: account, filename: file.lastPathComponent, input: Data(contentsOf: file), boundary: boundary)
++        do {
++            if Self.usesChunkedUpload(size:size) {
++                // Stage every chunk before the job-creation POST. A failure
++                // here cannot have created a GarlicSaves job.
++                let uploadID = try await stageChunks(file:file,size:size,key:key,report:report)
++                req.httpBody = try Self.chunkedJobBody(operation:operation,account:account,uploadID:uploadID,boundary:boundary)
++            } else {
++                await report("Preparing save upload…")
++                req.httpBody = try Self.multipart(operation: operation, account: account, filename: file.lastPathComponent, input: Data(contentsOf: file), boundary: boundary)
++            }
++        } catch let error as WorkerSubmissionRateLimit {
++            throw error
++        } catch {
++            if Task.isCancelled { throw WorkerError.uploadPreparationFailed("Cancelled before creating a GarlicSaves job.") }
++            throw WorkerError.uploadPreparationFailed(error.localizedDescription)
++        }
++        await report("Submitting to GarlicSaves…")
++        if Task.isCancelled { throw WorkerError.uploadPreparationFailed("Cancelled before creating a GarlicSaves job.") }
+         // Never automatically repeat a POST whose outcome is unknown.
+         let data: Data, http: HTTPURLResponse
+         do { (data,http) = try await raw(req) } catch {
+@@ -218,6 +249,64 @@
+         try check(data,http)
+         return try Self.decodeCreatedJob(data,status:http.statusCode)
+     }
++    public static func chunkedJobBody(operation:Operation,account:String,uploadID:String,boundary:String)throws->Data {
++        guard UUID(uuidString:uploadID) != nil,uploadID==uploadID.lowercased(),
++              operation == .decrypt || AccountID.valid(account) else {throw WorkerError.invalid("Invalid staged upload or account.")}
++        var fields=[("operation",operation.rawValue),("platform","ps5"),("upload_ids","[\"\(uploadID)\"]")]
++        if operation == .decrypt {fields.append(("include_sce_sys","true"))}
++        else {fields.append(("account_id",account.lowercased()))}
++        var body=Data()
++        for (name,value) in fields {
++            body.append(contentsOf:"--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8)
++        }
++        body.append(contentsOf:"--\(boundary)--\r\n".utf8)
++        return body
++    }
++    private func checkUpload(_ data:Data,_ http:HTTPURLResponse)throws {
++        if http.statusCode == 429 {throw WorkerSubmissionRateLimit(header:http.value(forHTTPHeaderField:"Retry-After"))}
++        try check(data,http)
++    }
++    private func stageChunks(file:URL,size:Int,key:String,report:@Sendable (String) async -> Void)async throws->String {
++        let filename=file.lastPathComponent
++        guard !filename.isEmpty,filename != ".",filename != "..",!filename.contains("/"),!filename.contains("\\"),
++              !filename.utf8.contains(where:{$0<32 || $0==127}) else {throw WorkerError.invalid("Invalid save filename.")}
++        await report("Preparing save upload…")
++        var start=request("api/upload/init",method:"POST",key:key)
++        start.setValue("application/json",forHTTPHeaderField:"Content-Type")
++        start.httpBody=try JSONSerialization.data(withJSONObject:["filename":filename,"total_size":size,"chunk_size":Self.chunkSize])
++        let (data,http)=try await raw(start)
++        try checkUpload(data,http)
++        struct InitResponse:Decodable {let upload_id:String}
++        let id=try JSONDecoder().decode(InitResponse.self,from:data).upload_id
++        guard UUID(uuidString:id) != nil,id==id.lowercased() else{throw WorkerError.invalid("Invalid staged upload ID.")}
++        let reader=try FileHandle(forReadingFrom:file)
++        defer{try? reader.close()}
++        var remaining=size,index=0
++        await report("Uploading save in chunks…")
++        while remaining>0 {
++            try Task.checkCancellation()
++            let count=min(remaining,Self.chunkSize)
++            guard let bytes=try reader.read(upToCount:count),bytes.count==count else {throw WorkerError.invalid("Save changed while uploading.")}
++            var chunk=request("api/upload/\(id)/chunk/\(index)",method:"POST",key:key)
++            chunk.setValue("application/octet-stream",forHTTPHeaderField:"Content-Type")
++            chunk.httpBody=bytes
++            let (response,status)=try await raw(chunk)
++            try checkUpload(response,status)
++            struct ChunkResponse:Decodable {let ok:Bool;let index:Int}
++            let ack=try JSONDecoder().decode(ChunkResponse.self,from:response)
++            guard ack.ok,ack.index==index else{throw WorkerError.invalid("Chunk confirmation failed.")}
++            remaining-=count;index+=1
++            await report("Uploading save in chunks…")
++        }
++        await report("Finalizing save upload…")
++        guard (try reader.read(upToCount:1) ?? Data()).isEmpty else{throw WorkerError.invalid("Save changed while uploading.")}
++        let (completed,status)=try await raw(request("api/upload/\(id)/complete",method:"POST",key:key))
++        try checkUpload(completed,status)
++        struct CompleteResponse:Decodable {let ok:Bool;let upload_id:String}
++        let ack=try JSONDecoder().decode(CompleteResponse.self,from:completed)
++        guard ack.ok,ack.upload_id==id else{throw WorkerError.invalid("Upload completion was not confirmed.")}
++        return id
++    }
+     // Job IDs are opaque server identifiers, not necessarily UUIDs. Limit to
+     // a single URL-safe path segment, with no escaping or normalization.
+     public static func validJob(_ id: String) -> Bool {
+--- a/Tests/GarlicCoreTests/WorkerTests.swift
++++ b/Tests/GarlicCoreTests/WorkerTests.swift
+@@ -63,3 +63,221 @@
+         XCTAssertEqual(ConsoleInfo.parse(packet("aabbccddeeff","Living Room"))?.name,"Living Room")
+     }
+ }
++
++
++final class ChunkedUploadRecorder: @unchecked Sendable {
++    struct Recorded { let path:String; let method:String; let body:Data; let workerKey:String?; let contentType:String? }
++    private let lock=NSLock(); private var recorded:[Recorded]=[]
++    func add(_ value:Recorded) { lock.lock(); recorded.append(value); lock.unlock() }
++    var requests:[Recorded] { lock.lock(); defer{lock.unlock()}; return recorded }
++}
++
++final class ChunkedUploadURLProtocol: URLProtocol {
++    typealias Route=@Sendable (URLRequest,Data)->(Int,Data)
++    private static let lock=NSLock()
++    private static var routes:[String:Route]=[:]
++    static func set(_ host:String,_ route:Route?) {
++        lock.lock(); routes[host]=route; lock.unlock()
++    }
++    private static func route(_ host:String)->Route? {
++        lock.lock(); defer{lock.unlock()}; return routes[host]
++    }
++    override class func canInit(with request:URLRequest)->Bool { true }
++    override class func canonicalRequest(for request:URLRequest)->URLRequest { request }
++    override func startLoading() {
++        let body:Data
++        if let data=request.httpBody { body=data }
++        else if let stream=request.httpBodyStream {
++            stream.open(); defer{stream.close()}
++            var collected=Data(); var buffer=[UInt8](repeating:0,count:65536)
++            while stream.hasBytesAvailable {
++                let count=stream.read(&buffer,maxLength:buffer.count)
++                if count<=0 { break }
++                collected.append(buffer,count:count)
++            }
++            body=collected
++        } else { body=Data() }
++        guard let url=request.url,let host=url.host,let route=Self.route(host) else {
++            client?.urlProtocol(self,didFailWithError:URLError(.unsupportedURL)); return
++        }
++        let (status,data)=route(request,body)
++        let response=HTTPURLResponse(url:url,statusCode:status,httpVersion:"HTTP/1.1",headerFields:["Content-Type":"application/json"])!
++        client?.urlProtocol(self,didReceive:response,cacheStoragePolicy:.notAllowed)
++        client?.urlProtocol(self,didLoad:data)
++        client?.urlProtocolDidFinishLoading(self)
++    }
++    override func stopLoading() {}
++}
++
++final class ChunkedUploadTests: XCTestCase {
++    private let uploadID="550e8400-e29b-41d4-a716-446655440000"
++
++    private func makeWorker(recorder:ChunkedUploadRecorder,chunkFailureIndex:Int?=nil)->(WorkerClient,String) {
++        let host=UUID().uuidString.lowercased()+".test"
++        let id=uploadID
++        ChunkedUploadURLProtocol.set(host) { request,body in
++            let path=request.url?.path ?? ""
++            recorder.add(.init(path:path,method:request.httpMethod ?? "",body:body,
++                               workerKey:request.value(forHTTPHeaderField:"X-Worker-Key"),
++                               contentType:request.value(forHTTPHeaderField:"Content-Type")))
++            switch path {
++            case "/api/upload/init":
++                return (200,Data("{\"upload_id\":\"\(id)\"}".utf8))
++            case "/api/upload/\(id)/complete":
++                return (200,Data("{\"ok\":true,\"upload_id\":\"\(id)\"}".utf8))
++            case "/api/v1/jobs":
++                return (200,Data("{\"job_id\":\"known-job\"}".utf8))
++            default:
++                if path.hasPrefix("/api/upload/\(id)/chunk/"),
++                   let index=Int(path.split(separator:"/").last ?? "") {
++                    if index==chunkFailureIndex {
++                        return (500,Data("{\"error\":\"chunk failed\"}".utf8))
++                    }
++                    return (200,Data("{\"ok\":true,\"index\":\(index)}".utf8))
++                }
++                return (404,Data("{\"error\":\"unexpected path\"}".utf8))
++            }
++        }
++        let configuration=URLSessionConfiguration.ephemeral
++        configuration.protocolClasses=[ChunkedUploadURLProtocol.self]
++        return (WorkerClient(origin:URL(string:"https://"+host)!,configuration:configuration),host)
++    }
++
++    private func makeFile(size:Int,name:String="save.zip")throws->URL {
++        let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
++        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:false)
++        let file=folder.appendingPathComponent(name)
++        XCTAssertTrue(FileManager.default.createFile(atPath:file.path,contents:nil))
++        let handle=try FileHandle(forWritingTo:file)
++        try handle.truncate(atOffset:UInt64(size)); try handle.close()
++        return file
++    }
++
++    func testChunkedUploadThresholdKeepsExistingCeiling() {
++        XCTAssertEqual(WorkerClient.chunkSize,10*1024*1024)
++        XCTAssertFalse(WorkerClient.usesChunkedUpload(size:1))
++        XCTAssertFalse(WorkerClient.usesChunkedUpload(size:WorkerClient.chunkSize))
++        XCTAssertTrue(WorkerClient.usesChunkedUpload(size:WorkerClient.chunkSize+1))
++        XCTAssertTrue(WorkerClient.usesChunkedUpload(size:WorkerClient.maxInput))
++        XCTAssertFalse(WorkerClient.usesChunkedUpload(size:WorkerClient.maxInput+1))
++    }
++
++    func testChunkedJobBodyFields() throws {
++        let decrypt=String(decoding:try WorkerClient.chunkedJobBody(operation:.decrypt,account:"",uploadID:uploadID,boundary:"TEST"),as:UTF8.self)
++        XCTAssertTrue(decrypt.contains("name=\"upload_ids\"\r\n\r\n[\"\(uploadID)\"]"))
++        XCTAssertTrue(decrypt.contains("name=\"include_sce_sys\"\r\n\r\ntrue"))
++        XCTAssertFalse(decrypt.contains("name=\"files\""))
++        let encrypt=String(decoding:try WorkerClient.chunkedJobBody(operation:.encrypt,account:"0123456789ABCDEF",uploadID:uploadID,boundary:"TEST"),as:UTF8.self)
++        XCTAssertTrue(encrypt.contains("name=\"account_id\"\r\n\r\n0123456789abcdef"))
++        XCTAssertThrowsError(try WorkerClient.chunkedJobBody(operation:.decrypt,account:"",uploadID:uploadID.uppercased(),boundary:"TEST"))
++        XCTAssertThrowsError(try WorkerClient.chunkedJobBody(operation:.encrypt,account:"bad",uploadID:uploadID,boundary:"TEST"))
++    }
++
++    func testSmallInputUsesSingleMultipartRequest() async throws {
++        let recorder=ChunkedUploadRecorder(); let (worker,host)=makeWorker(recorder:recorder)
++        defer{ChunkedUploadURLProtocol.set(host,nil)}
++        let file=try makeFile(size:1024); defer{try? FileManager.default.removeItem(at:file.deletingLastPathComponent())}
++        let job=try await worker.submit(operation:.decrypt,account:"",file:file,key:"test-key")
++        XCTAssertEqual(job.job_id,"known-job")
++        XCTAssertEqual(recorder.requests.map(\.path),["/api/v1/jobs"])
++        XCTAssertTrue(String(decoding:recorder.requests[0].body,as:UTF8.self).contains("name=\"files\""))
++    }
++
++    func testMediumInputUsesOfficialStagedUploadProtocol() async throws {
++        let recorder=ChunkedUploadRecorder(); let (worker,host)=makeWorker(recorder:recorder)
++        defer{ChunkedUploadURLProtocol.set(host,nil)}
++        let size=WorkerClient.chunkSize+1
++        let file=try makeFile(size:size); defer{try? FileManager.default.removeItem(at:file.deletingLastPathComponent())}
++        let job=try await worker.submit(operation:.encrypt,account:"0123456789ABCDEF",file:file,key:"test-key")
++        XCTAssertEqual(job.job_id,"known-job")
++        XCTAssertEqual(recorder.requests.map(\.path),[
++            "/api/upload/init",
++            "/api/upload/\(uploadID)/chunk/0",
++            "/api/upload/\(uploadID)/chunk/1",
++            "/api/upload/\(uploadID)/complete",
++            "/api/v1/jobs"
++        ])
++        let initBody=try XCTUnwrap(JSONSerialization.jsonObject(with:recorder.requests[0].body) as? [String:Any])
++        XCTAssertEqual(initBody["filename"] as? String,"save.zip")
++        XCTAssertEqual(initBody["total_size"] as? Int,size)
++        XCTAssertEqual(initBody["chunk_size"] as? Int,WorkerClient.chunkSize)
++        XCTAssertEqual(recorder.requests[1].body.count,WorkerClient.chunkSize)
++        XCTAssertEqual(recorder.requests[2].body.count,1)
++        XCTAssertTrue(recorder.requests.allSatisfy{$0.workerKey=="test-key"})
++        let jobBody=String(decoding:recorder.requests[4].body,as:UTF8.self)
++        XCTAssertTrue(jobBody.contains("name=\"upload_ids\""))
++        XCTAssertTrue(jobBody.contains("name=\"account_id\"\r\n\r\n0123456789abcdef"))
++        XCTAssertFalse(jobBody.contains("name=\"files\""))
++    }
++
++    func testLargeInputAtExistingCeilingUsesEightChunks() async throws {
++        let recorder=ChunkedUploadRecorder(); let (worker,host)=makeWorker(recorder:recorder)
++        defer{ChunkedUploadURLProtocol.set(host,nil)}
++        let file=try makeFile(size:WorkerClient.maxInput)
++        defer{try? FileManager.default.removeItem(at:file.deletingLastPathComponent())}
++        let job=try await worker.submit(operation:.decrypt,account:"",file:file,key:"test-key")
++        XCTAssertEqual(job.job_id,"known-job")
++        let chunks=recorder.requests.filter{$0.path.contains("/chunk/")}
++        XCTAssertEqual(chunks.count,8)
++        XCTAssertTrue(chunks.allSatisfy{$0.body.count==WorkerClient.chunkSize})
++        XCTAssertEqual(recorder.requests.last?.path,"/api/v1/jobs")
++    }
++
++    func testOversizedInputIsRejectedBeforeAnyRequest() async throws {
++        let recorder=ChunkedUploadRecorder(); let (worker,host)=makeWorker(recorder:recorder)
++        defer{ChunkedUploadURLProtocol.set(host,nil)}
++        let file=try makeFile(size:WorkerClient.maxInput+1)
++        defer{try? FileManager.default.removeItem(at:file.deletingLastPathComponent())}
++        do {
++            _=try await worker.submit(operation:.decrypt,account:"",file:file,key:"test-key")
++            XCTFail("Expected oversized input rejection")
++        } catch {
++            XCTAssertTrue(error.localizedDescription.contains("80 MiB"))
++        }
++        XCTAssertTrue(recorder.requests.isEmpty)
++    }
++
++    func testChunkFailureDoesNotCompleteOrCreateJob() async throws {
++        let recorder=ChunkedUploadRecorder(); let (worker,host)=makeWorker(recorder:recorder,chunkFailureIndex:1)
++        defer{ChunkedUploadURLProtocol.set(host,nil)}
++        let file=try makeFile(size:WorkerClient.chunkSize+1)
++        defer{try? FileManager.default.removeItem(at:file.deletingLastPathComponent())}
++        do {
++            _=try await worker.submit(operation:.decrypt,account:"",file:file,key:"test-key")
++            XCTFail("Expected chunk failure")
++        } catch {
++            guard case WorkerError.uploadPreparationFailed=error else{return XCTFail(error.localizedDescription)}
++            XCTAssertTrue(error.localizedDescription.contains("No job was submitted"))
++        }
++        XCTAssertFalse(recorder.requests.contains{$0.path.hasSuffix("/complete")})
++        XCTAssertFalse(recorder.requests.contains{$0.path=="/api/v1/jobs"})
++    }
++
++    func testCancellationDuringChunksDoesNotCompleteOrCreateJob() async throws {
++        let recorder=ChunkedUploadRecorder(); let (worker,host)=makeWorker(recorder:recorder)
++        defer{ChunkedUploadURLProtocol.set(host,nil)}
++        let file=try makeFile(size:WorkerClient.chunkSize+1)
++        defer{try? FileManager.default.removeItem(at:file.deletingLastPathComponent())}
++        final class Box:@unchecked Sendable { var task:Task<Job,Error>?; var reports=0; let lock=NSLock() }
++        let box=Box()
++        let task=Task {
++            try await worker.submit(operation:.decrypt,account:"",file:file,key:"test-key") { message in
++                guard message=="Uploading save in chunks…" else{return}
++                box.lock.lock(); box.reports+=1; let reports=box.reports; box.lock.unlock()
++                // First report precedes chunk 0; second follows its ack.
++                if reports==2 { box.task?.cancel() }
++            }
++        }
++        box.task=task
++        do {
++            _=try await task.value
++            XCTFail("Expected cancellation")
++        } catch {
++            guard case WorkerError.uploadPreparationFailed=error else{return XCTFail(error.localizedDescription)}
++            XCTAssertTrue(error.localizedDescription.contains("Cancelled"))
++        }
++        XCTAssertEqual(recorder.requests.filter{$0.path.contains("/chunk/")}.count,1)
++        XCTAssertFalse(recorder.requests.contains{$0.path.hasSuffix("/complete")})
++        XCTAssertFalse(recorder.requests.contains{$0.path=="/api/v1/jobs"})
++    }
++}
+--- a/App/Resources/ar.lproj/Localizable.strings
++++ b/App/Resources/ar.lproj/Localizable.strings
+@@ -109,6 +109,11 @@
+ "Enter IP manually" = "إدخال عنوان IP يدويًا";
+ "Check address" = "التحقق من العنوان";
+ "Pair PS5" = "اقتران PS5";
++"Re-Pair PS5" = "إعادة اقتران PS5";
++"Preparing save upload…" = "جارٍ تجهيز رفع التخزين…";
++"Uploading save in chunks…" = "جارٍ رفع التخزين على أجزاء…";
++"Finalizing save upload…" = "جارٍ إنهاء رفع التخزين…";
++"Submitting to GarlicSaves…" = "جارٍ الإرسال إلى GarlicSaves…";
+ "Paired" = "مقترن";
+ "Configure" = "إعداد";
+ "Export original" = "تصدير الأصل";
+@@ -134,7 +139,6 @@
+ "Select one game and one target account per transfer." = "حدد لعبة واحدة وحسابًا مستهدفًا واحدًا لكل عملية نقل.";
+ "Upload approval differs from saved pairing. Pair the selected console again." = "موافقة الرفع لا تطابق الاقتران المحفوظ. أعد اقتران الجهاز.";
+ 
+-"Re-Pair PS5" = "إعادة اقتران PS5";
+ "Forget Pairing" = "نسيان الاقتران";
+ "Forget the selected PS5 pairing on this iPhone?" = "نسيان اقتران جهاز PS5 المحدد على هذا الآيفون؟";
+ "Pairing forgotten on this iPhone. Pair PS5 again before transfer." = "تم نسيان الاقتران على هذا الآيفون. أعد الاقتران قبل النقل.";
+--- a/App/Resources/en.lproj/Localizable.strings
++++ b/App/Resources/en.lproj/Localizable.strings
+@@ -181,6 +181,11 @@
+ "CONSOLE SECURITY" = "CONSOLE SECURITY";
+ "Pairing Status" = "Pairing Status";
+ "Pair PS5" = "Pair PS5";
++"Re-Pair PS5" = "Re-Pair PS5";
++"Preparing save upload…" = "Preparing save upload…";
++"Uploading save in chunks…" = "Uploading save in chunks…";
++"Finalizing save upload…" = "Finalizing save upload…";
++"Submitting to GarlicSaves…" = "Submitting to GarlicSaves…";
+ "Pairing…" = "Pairing…";
+ "Cancel pairing" = "Cancel pairing";
+ "GarlicSaves authorized" = "GarlicSaves authorized";
+--- /dev/null
++++ b/App/MazenFloating.swift
+@@ -0,0 +1,117 @@
++import UIKit
++import AVKit
++import ActivityKit
++
++struct MazenTransferAttributes:ActivityAttributes {
++    struct ContentState:Codable,Hashable { var status:String; var progress:Double }
++    var title:String
++}
++
++@MainActor final class MazenFloatingWindow:NSObject,AVPictureInPictureSampleBufferPlaybackDelegate {
++    static let shared=MazenFloatingWindow()
++    private var controller:AVPictureInPictureController?
++    private var displayLayer:AVSampleBufferDisplayLayer?
++    private var timer:Timer?
++    private var activity:Activity<MazenTransferAttributes>?
++    private(set) var status="جاهز"
++    private(set) var progress:Double=0
++
++    func start(status:String,progress:Double) {
++        update(status:status,progress:progress)
++        startLiveActivity()
++        startPictureInPicture()
++    }
++    func update(status:String,progress:Double) {
++        self.status=status;self.progress=min(1,max(0,progress))
++        enqueueFrame()
++        if let activity {
++            Task { await activity.update(.init(state:.init(status:status,progress:self.progress),staleDate:nil)) }
++        }
++    }
++    func finish(status:String) {
++        update(status:status,progress:1)
++        if let activity {
++            Task { await activity.end(.init(state:.init(status:status,progress:1),staleDate:nil),dismissalPolicy:.after(.now+300)) }
++            self.activity=nil
++        }
++    }
++    private func startLiveActivity() {
++        guard ActivityAuthorizationInfo().areActivitiesEnabled,activity==nil else{return}
++        activity=try? Activity.request(attributes:MazenTransferAttributes(title:"MAZEN ST"),
++            content:.init(state:.init(status:status,progress:progress),staleDate:nil),pushType:nil)
++    }
++    private func startPictureInPicture() {
++        guard AVPictureInPictureController.isPictureInPictureSupported(),controller?.isPictureInPictureActive != true else{return}
++        try? AVAudioSession.sharedInstance().setCategory(.playback,mode:.moviePlayback,options:[.mixWithOthers])
++        try? AVAudioSession.sharedInstance().setActive(true)
++        let layer=AVSampleBufferDisplayLayer()
++        layer.videoGravity=.resizeAspectFill
++        layer.frame=CGRect(x:0,y:0,width:320,height:180)
++        displayLayer=layer
++        if let window=UIApplication.shared.connectedScenes.compactMap({$0 as? UIWindowScene}).first?.windows.first {
++            layer.frame=CGRect(x:window.bounds.width-170,y:80,width:160,height:90)
++            layer.cornerRadius=14;layer.masksToBounds=true
++            window.layer.addSublayer(layer)
++        }
++        let source=AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer:layer,playbackDelegate:self)
++        let pip=AVPictureInPictureController(contentSource:source)
++        pip.canStartPictureInPictureAutomaticallyFromInline=true
++        controller=pip
++        enqueueFrame()
++        timer?.invalidate()
++        timer=Timer.scheduledTimer(withTimeInterval:1,repeats:true){[weak self] _ in
++            Task { @MainActor in self?.enqueueFrame() }
++        }
++        DispatchQueue.main.asyncAfter(deadline:.now()+0.35){ pip.startPictureInPicture() }
++    }
++    private func enqueueFrame() {
++        guard let displayLayer else{return}
++        let size=CGSize(width:640,height:360)
++        let renderer=UIGraphicsImageRenderer(size:size)
++        let image=renderer.image { context in
++            UIColor(red:0.04,green:0.07,blue:0.13,alpha:1).setFill()
++            context.fill(CGRect(origin:.zero,size:size))
++            let title="MAZEN ST" as NSString
++            title.draw(at:CGPoint(x:36,y:34),withAttributes:[.font:UIFont.boldSystemFont(ofSize:42),.foregroundColor:UIColor.white])
++            (status as NSString).draw(in:CGRect(x:36,y:104,width:568,height:92),
++                withAttributes:[.font:UIFont.systemFont(ofSize:34),.foregroundColor:UIColor(white:0.9,alpha:1)])
++            let bar=CGRect(x:36,y:258,width:568,height:22)
++            UIColor(white:1,alpha:0.18).setFill();UIBezierPath(roundedRect:bar,cornerRadius:11).fill()
++            UIColor.systemCyan.setFill()
++            UIBezierPath(roundedRect:CGRect(x:bar.minX,y:bar.minY,width:bar.width*progress,height:bar.height),cornerRadius:11).fill()
++            ("\(Int(progress*100))%" as NSString).draw(at:CGPoint(x:36,y:292),
++                withAttributes:[.font:UIFont.boldSystemFont(ofSize:30),.foregroundColor:UIColor.white])
++        }
++        guard let cg=image.cgImage else{return}
++        var pixel:CVPixelBuffer?
++        CVPixelBufferCreate(kCFAllocatorDefault,Int(size.width),Int(size.height),kCVPixelFormatType_32BGRA,
++            [kCVPixelBufferCGImageCompatibilityKey:true,kCVPixelBufferCGBitmapContextCompatibilityKey:true] as CFDictionary,&pixel)
++        guard let pixel else{return}
++        CVPixelBufferLockBaseAddress(pixel,[])
++        if let base=CVPixelBufferGetBaseAddress(pixel),
++           let ctx=CGContext(data:base,width:Int(size.width),height:Int(size.height),bitsPerComponent:8,
++                bytesPerRow:CVPixelBufferGetBytesPerRow(pixel),space:CGColorSpaceCreateDeviceRGB(),
++                bitmapInfo:CGImageAlphaInfo.premultipliedFirst.rawValue|CGBitmapInfo.byteOrder32Little.rawValue) {
++            ctx.draw(cg,in:CGRect(origin:.zero,size:size))
++        }
++        CVPixelBufferUnlockBaseAddress(pixel,[])
++        var format:CMVideoFormatDescription?
++        CMVideoFormatDescriptionCreateForImageBuffer(allocator:kCFAllocatorDefault,imageBuffer:pixel,formatDescriptionOut:&format)
++        guard let format else{return}
++        var timing=CMSampleTimingInfo(duration:.invalid,presentationTimeStamp:CMClockGetTime(CMClockGetHostTimeClock()),decodeTimeStamp:.invalid)
++        var sample:CMSampleBuffer?
++        CMSampleBufferCreateReadyWithImageBuffer(allocator:kCFAllocatorDefault,imageBuffer:pixel,
++            formatDescription:format,sampleTiming:&timing,sampleBufferOut:&sample)
++        if let sample {
++            if displayLayer.status == .failed {displayLayer.flush()}
++            displayLayer.enqueue(sample)
++        }
++    }
++    func pictureInPictureControllerTimeRangeForPlayback(_ controller:AVPictureInPictureController)->CMTimeRange {
++        CMTimeRange(start:.zero,duration:.positiveInfinity)
++    }
++    func pictureInPictureControllerIsPlaybackPaused(_ controller:AVPictureInPictureController)->Bool {false}
++    func pictureInPictureController(_ controller:AVPictureInPictureController,setPlaying playing:Bool) {}
++    func pictureInPictureController(_ controller:AVPictureInPictureController,didTransitionToRenderSize newRenderSize:CMVideoDimensions) {}
++    func pictureInPictureController(_ controller:AVPictureInPictureController,skipByInterval skipInterval:CMTime,completion completionHandler:@escaping()->Void) {completionHandler()}
++}
