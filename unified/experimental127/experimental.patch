@@ -680,48 +680,29 @@
  "GarlicSaves authorized" = "GarlicSaves authorized";
 --- /dev/null
 +++ b/App/MazenFloating.swift
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,98 @@
 +import UIKit
 +import AVKit
-+import ActivityKit
 +
-+struct MazenTransferAttributes:ActivityAttributes {
-+    struct ContentState:Codable,Hashable { var status:String; var progress:Double }
-+    var title:String
-+}
 +
 +@MainActor final class MazenFloatingWindow:NSObject,AVPictureInPictureSampleBufferPlaybackDelegate {
 +    static let shared=MazenFloatingWindow()
 +    private var controller:AVPictureInPictureController?
 +    private var displayLayer:AVSampleBufferDisplayLayer?
 +    private var timer:Timer?
-+    private var activity:Activity<MazenTransferAttributes>?
 +    private(set) var status="جاهز"
 +    private(set) var progress:Double=0
 +
 +    func start(status:String,progress:Double) {
 +        update(status:status,progress:progress)
-+        startLiveActivity()
 +        startPictureInPicture()
 +    }
 +    func update(status:String,progress:Double) {
 +        self.status=status;self.progress=min(1,max(0,progress))
 +        enqueueFrame()
-+        if let activity {
-+            Task { await activity.update(.init(state:.init(status:status,progress:self.progress),staleDate:nil)) }
-+        }
 +    }
 +    func finish(status:String) {
 +        update(status:status,progress:1)
-+        if let activity {
-+            Task { await activity.end(.init(state:.init(status:status,progress:1),staleDate:nil),dismissalPolicy:.after(.now+300)) }
-+            self.activity=nil
-+        }
-+    }
-+    private func startLiveActivity() {
-+        guard ActivityAuthorizationInfo().areActivitiesEnabled,activity==nil else{return}
-+        activity=try? Activity.request(attributes:MazenTransferAttributes(title:"MAZEN ST"),
-+            content:.init(state:.init(status:status,progress:progress),staleDate:nil),pushType:nil)
 +    }
 +    private func startPictureInPicture() {
 +        guard AVPictureInPictureController.isPictureInPictureSupported(),controller?.isPictureInPictureActive != true else{return}
