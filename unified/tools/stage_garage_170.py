@@ -52,3 +52,36 @@ shutil.copy2(base/'garage/unified.py',target.parent/'unified.py')
 subprocess.run([sys.executable,str(base/'tools/stage_copy_feature.py'),'bridge',str(target.parent)],check=True)
 print('Staged Save Garage 1.70.0 with preserved Smart Outfit, Smart Garage, Smart Max, native copy and balanced iOS layout.')
 
+
+# Retry wrapper for Briefcase template download: transient DNS/network
+# failures (e.g. "Could not resolve host: github.com") should not fail
+# the whole build. Install a shim ahead of the real briefcase on PATH.
+import os,stat
+_runner_temp=os.environ.get('RUNNER_TEMP')
+_github_path=os.environ.get('GITHUB_PATH')
+_real_briefcase=shutil.which('briefcase')
+if _runner_temp and _github_path and _real_briefcase:
+    _shim_dir=Path(_runner_temp)/'mazen-briefcase-shim'
+    _shim_dir.mkdir(parents=True,exist_ok=True)
+    _shim=_shim_dir/'briefcase'
+    _shim.write_text(f'''#!/bin/bash
+# Wait for github.com to resolve, then retry briefcase on network failure.
+for attempt in 1 2 3 4 5; do
+  for dns in $(seq 1 30); do
+    if curl -fsI --max-time 10 https://github.com >/dev/null 2>&1; then break; fi
+    echo "Waiting for github.com DNS/network (try $dns)..."
+    sleep 10
+  done
+  "{_real_briefcase}" "$@"
+  code=$?
+  if [ $code -eq 0 ]; then exit 0; fi
+  echo "briefcase failed with exit $code (attempt $attempt of 5); retrying after backoff..."
+  rm -rf build
+  sleep $((attempt * 20))
+done
+exit $code
+''')
+    _shim.chmod(_shim.stat().st_mode|stat.S_IEXEC)
+    with open(_github_path,'a') as _f:
+        _f.write(str(_shim_dir)+'\n')
+    print('Installed briefcase retry shim at',_shim)
