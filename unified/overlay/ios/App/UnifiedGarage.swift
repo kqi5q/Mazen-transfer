@@ -583,9 +583,10 @@ private struct ActiveGarage: Codable {
             guard xenoDone else {throw UnifiedFailure(message:"MAZEN editor patch timed out")}
             await closeEditor()
             let xenoEdited=try await getManager().validateArchive(xenoArchive.id)
+            let xenoResultSHA=xenoEdited.slots.first(where:{$0.relativePath==xenoSlot.relativePath})?.sha256
             guard xenoEdited.fileCount==2,xenoEdited.changedPaths==[xenoSlot.relativePath],
-                  xenoEdited.slots.first(where:{$0.relativePath==xenoSlot.relativePath})?.sha256 != xenoSlot.sha256 else {
-                throw UnifiedFailure(message:"MAZEN result or companion integrity check failed")
+                  xenoResultSHA != xenoSlot.sha256 else {
+                throw UnifiedFailure(message:"MAZEN archive check failed: files=\(xenoEdited.fileCount), changed=\(xenoEdited.changedPaths), expected=\(xenoSlot.relativePath), result=\(xenoResultSHA ?? "missing"), source=\(xenoSlot.sha256)")
             }
             try Data("PASS: both editors, isolated SARC0007 patch, matching archive revision and unchanged companion".utf8).write(to:marker,options:.atomic)
         } catch {
