@@ -1,12 +1,13 @@
 name: MAZEN-ST Unified Preview IPA
 on:
   push:
-    branches: [unified-preview, upstream-preview, vehicle-layout-preview, save-garage-170-preview, mobile-121-preview, wardrobe-122-preview, expansion-123-preview, garlic-0433-preview, garlic-0435-preview, wardrobe-126-preview, studio-127-preview, beta/mazen-st-next]
+    branches: [beta/mazen-st-next]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   local-engine:
+    if: github.ref == 'refs/heads/beta/mazen-st-next'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -21,11 +22,22 @@ jobs:
           repository: kqi5q/SaveGarage-iOS
           ref: 8a2a1e0692a3a74361514d9a7a75c70cbfb0db4f
           path: ios-port-source
+      - uses: actions/checkout@v4
+        with:
+          repository: jazzbuzz/astraxo-gta6-save-editor
+          ref: 01a2ed4b5da058c9742484ed80f3dc7085436176
+          path: astra-source
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
       - run: python -m pip install pytest playwright 'cryptography>=41,<45' 'psutil>=7,<8'
       - run: python unified/tools/stage_garage_170.py garage-source ios-port-source
+      - run: python unified/tools/stage_astraxo.py astra-source garage-source/ios_port/src/garagemobile
+      - name: Test isolated MAZEN editor on synthetic SARC0007
+        run: |
+          mkdir -p "$RUNNER_TEMP/xeno-fixture"
+          PYTHONPATH=garage-source/engine:garage-source/vendor:garage-source/tests python garage-source/ios_port/tests/make_simulator_fixtures.py "$RUNNER_TEMP/xeno-fixture"
+          PYTHONPATH=garage-source/ios_port/src python unified/tests/test_xeno_service.py garage-source/ios_port/src/garagemobile "$RUNNER_TEMP/xeno-fixture/simulator_fixture.bin"
       - run: python unified/tests/test_bridge.py garage-source
       - run: python unified/tests/test_copy_feature.py garage-source
       - working-directory: garage-source
@@ -55,6 +67,7 @@ jobs:
             python garage-source/ios_port/tests/smart_outfit_browser.py
           fi
   ios:
+    if: github.ref == 'refs/heads/beta/mazen-st-next'
     runs-on: macos-26-intel
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
@@ -71,6 +84,11 @@ jobs:
           repository: kqi5q/SaveGarage-iOS
           ref: 8a2a1e0692a3a74361514d9a7a75c70cbfb0db4f
           path: ios-port-source
+      - uses: actions/checkout@v4
+        with:
+          repository: jazzbuzz/astraxo-gta6-save-editor
+          ref: 01a2ed4b5da058c9742484ed80f3dc7085436176
+          path: astra-source
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -86,6 +104,10 @@ jobs:
           "$RUNNER_TEMP/mazen-extras-test"
           python -m pip install 'briefcase==0.3.26' 'cryptography>=41,<45' 'psutil>=7,<8' pytest
           python unified/tools/stage_garage_170.py garage-source ios-port-source
+          python unified/tools/stage_astraxo.py astra-source garage-source/ios_port/src/garagemobile
+          mkdir -p "$RUNNER_TEMP/xeno-fixture"
+          PYTHONPATH=garage-source/engine:garage-source/vendor:garage-source/tests python garage-source/ios_port/tests/make_simulator_fixtures.py "$RUNNER_TEMP/xeno-fixture"
+          PYTHONPATH=garage-source/ios_port/src python unified/tests/test_xeno_service.py garage-source/ios_port/src/garagemobile "$RUNNER_TEMP/xeno-fixture/simulator_fixture.bin"
           xcodebuild -version
           # Verified upstream universal binary avoids long Homebrew source builds.
           curl -fL --retry 2 --max-time 120 https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"

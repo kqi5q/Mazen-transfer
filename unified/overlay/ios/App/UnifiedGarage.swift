@@ -7,12 +7,21 @@ private struct UnifiedFailure: LocalizedError {
     let message: String
     var errorDescription: String? { message }
 }
+private struct ActiveXeno: Codable {
+    let id: UUID
+    let archive: UUID
+    let path: String
+    var revision: Int
+    var acceptedSHA: String
+}
 @MainActor final class GarageRuntime: ObservableObject {
     static let shared = GarageRuntime()
     @Published private(set) var base: URL?
+    @Published private(set) var xenoBase: URL?
     @Published private(set) var issue: String?
     private var started = false
     private let token = UUID().uuidString + UUID().uuidString
+    private let xenoToken = UUID().uuidString + UUID().uuidString
     private let http = URLSession(configuration: .ephemeral)
     let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("MAZEN-Garage", isDirectory: true)
 
@@ -23,8 +32,8 @@ private struct UnifiedFailure: LocalizedError {
             let marker = folder.appendingPathComponent("ready.json")
             if FileManager.default.fileExists(atPath: marker.path) { try FileManager.default.removeItem(at: marker) }
             started = true
-            let dir = folder.path, key = token
-            DispatchQueue.global(qos: .userInitiated).async { MazenGarageRun(dir, key) }
+            let dir = folder.path, key = token, xkey = xenoToken
+            DispatchQueue.global(qos: .userInitiated).async { MazenGarageRun(dir, key, xkey) }
         }
         for _ in 0..<180 {
             try Task.checkCancellation()
@@ -40,6 +49,19 @@ private struct UnifiedFailure: LocalizedError {
         throw UnifiedFailure(message: issue!)
     }
     private struct Ready: Decodable { let port: Int }
+    func startXeno() async throws {
+        try await start()
+        if xenoBase != nil {return}
+        for _ in 0..<180 {
+            try Task.checkCancellation()
+            if let data=try? Data(contentsOf:folder.appendingPathComponent("xeno-ready.json")),
+               let value=try? JSONDecoder().decode(Ready.self,from:data),
+               (1024...65535).contains(value.port),
+               let url=URL(string:"http://127.0.0.1:\(value.port)") {xenoBase=url;return}
+            try await Task.sleep(for:.milliseconds(500))
+        }
+        throw UnifiedFailure(message:"تعذّر تشغيل محرر MAZEN. لم تتغير التخزينة؛ اختر Save Garage أو حاول لاحقًا.")
+    }
     func bootstrap() throws -> URL {
         guard let base else { throw UnifiedFailure(message: "Editor not ready") }
         var url = URLComponents(url: base, resolvingAgainstBaseURL: false)!
@@ -72,6 +94,56 @@ private struct UnifiedFailure: LocalizedError {
     }
     func export(id: UUID) async throws -> Data {
         try await request("/api/mazen/export",query:[.init(name:"binding",value:id.uuidString)])
+    }
+    func xenoBootstrap() async throws -> URL {
+        try await startXeno()
+        guard let xenoBase else {throw UnifiedFailure(message:"محرر MAZEN غير جاهز.")}
+        var url=URLComponents(url:xenoBase,resolvingAgainstBaseURL:false)!
+        url.path="/";url.queryItems=[.init(name:"mz_token",value:xenoToken)]
+        return url.url!
+    }
+    func xenoRequest(_ path:String,query:[URLQueryItem]=[],body:Data?=nil) async throws -> (Data,HTTPURLResponse) {
+        try await startXeno()
+        guard let xenoBase else{throw UnifiedFailure(message:"محرر MAZEN غير جاهز.")}
+        var components=URLComponents(url:xenoBase,resolvingAgainstBaseURL:false)!
+        components.path=path;components.queryItems=query.isEmpty ? nil:query
+        var request=URLRequest(url:components.url!);request.timeoutInterval=45
+        request.setValue(xenoToken,forHTTPHeaderField:"X-Mazen-Xeno-Token")
+        request.setValue("mazen_xeno=\(xenoToken)",forHTTPHeaderField:"Cookie")
+        if let body {request.httpMethod="POST";request.httpBody=body;request.setValue("application/octet-stream",forHTTPHeaderField:"Content-Type")}
+        let (data,response)=try await http.data(for:request)
+        guard let response=response as? HTTPURLResponse else{throw UnifiedFailure(message:"استجابة محرر MAZEN غير صالحة.")}
+        guard response.statusCode==200 else {
+            let error=(try? JSONDecoder().decode(APIError.self,from:data))?.error ?? "request_failed"
+            throw UnifiedFailure(message:error)
+        }
+        return (data,response)
+    }
+    func xenoOpen(_ binding:ActiveXeno,name:String,bytes:Data) async throws {
+        let query=[URLQueryItem(name:"binding",value:binding.id.uuidString),
+                   URLQueryItem(name:"archive",value:binding.archive.uuidString),
+                   URLQueryItem(name:"path",value:binding.path),
+                   URLQueryItem(name:"revision",value:String(binding.revision)),
+                   URLQueryItem(name:"sha",value:binding.acceptedSHA),
+                   URLQueryItem(name:"name",value:name)]
+        _ = try await xenoRequest("/api/mazen-xeno/open",query:query,body:bytes)
+    }
+    func xenoClose() async throws {_ = try await xenoRequest("/api/mazen-xeno/close",body:Data("{}".utf8))}
+    func xenoExport(_ binding:ActiveXeno) async throws -> Data {
+        let query=[URLQueryItem(name:"id",value:binding.id.uuidString),
+                   URLQueryItem(name:"archive",value:binding.archive.uuidString),
+                   URLQueryItem(name:"path",value:binding.path),
+                   URLQueryItem(name:"revision",value:String(binding.revision)),
+                   URLQueryItem(name:"sha",value:binding.acceptedSHA)]
+        let (data,response)=try await xenoRequest("/api/mazen-xeno/export",query:query)
+        for (key,expected) in [("X-Mazen-Binding",binding.id.uuidString),
+                               ("X-Mazen-Archive",binding.archive.uuidString),
+                               ("X-Mazen-Relative-Path",binding.path),
+                               ("X-Mazen-Revision",String(binding.revision)),
+                               ("X-Mazen-Source-SHA256",binding.acceptedSHA)] {
+            guard response.value(forHTTPHeaderField:key)==expected else{throw UnifiedFailure(message:"تغيّرت هوية التخزينة؛ لم يتم الحفظ.")}
+        }
+        return data
     }
 }
 
@@ -139,22 +211,29 @@ private struct ActiveGarage: Codable {
     @Published var histories: [SmartSaveRevision] = []
     @Published var historyArchive: SmartSaveArchive?
     @Published private var active: ActiveGarage?
+    @Published private var activeXeno: ActiveXeno?
     private var manager: SmartSaveManager?
     private var syncBusy = false
     private let runtime = GarageRuntime.shared
     private let root = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("MAZEN-Smart-Saves",isDirectory:true)
     private var bindingURL: URL { root.appendingPathComponent("active.json") }
+    private var xenoBindingURL: URL { root.appendingPathComponent("active-editor.json") }
     private var sources: [String:String] {
         get { UserDefaults.standard.dictionary(forKey:"mazen.smart.source.v1") as? [String:String] ?? [:] }
         set { UserDefaults.standard.set(newValue,forKey:"mazen.smart.source.v1") }
     }
-    var hasActive: Bool {active != nil}
-    var activeArchive:SmartSaveArchive? {active.flatMap{binding in archives.first{$0.id==binding.archive}}}
+    var hasActive: Bool {active != nil || activeXeno != nil}
+    var activeEditorTitle:String {activeXeno == nil ? "Save Garage" : "MAZEN editor"}
+    var activeArchive:SmartSaveArchive? {
+        let id=activeXeno?.archive ?? active?.archive
+        return id.flatMap{archiveID in archives.first{$0.id==archiveID}}
+    }
     private func getManager() throws -> SmartSaveManager {
         if let manager { return manager }
         let new = try SmartSaveManager(root:root.appendingPathComponent("Archives",isDirectory:true))
         manager = new
         active = (try? Data(contentsOf:bindingURL)).flatMap { try? JSONDecoder().decode(ActiveGarage.self,from:$0) }
+        activeXeno = (try? Data(contentsOf:xenoBindingURL)).flatMap { try? JSONDecoder().decode(ActiveXeno.self,from:$0) }
         return new
     }
     private func persist(_ value: ActiveGarage?) throws {
@@ -164,6 +243,11 @@ private struct ActiveGarage: Codable {
             try FileManager.default.removeItem(at:bindingURL)
         }
         active = value
+    }
+    private func persistXeno(_ value:ActiveXeno?) throws {
+        if let value {try JSONEncoder().encode(value).write(to:xenoBindingURL,options:.atomic)}
+        else if FileManager.default.fileExists(atPath:xenoBindingURL.path) {try FileManager.default.removeItem(at:xenoBindingURL)}
+        activeXeno=value
     }
     func reload() async {
         do { archives = try await getManager().archives();trash=try await getManager().trashedArchives() }
@@ -204,9 +288,31 @@ private struct ActiveGarage: Codable {
     func sourceID(_ archive: SmartSaveArchive) -> UUID? {sources[archive.id.uuidString].flatMap(UUID.init(uuidString:))}
     private func syncInternal(showStatus: Bool) async throws {
         guard !syncBusy else {throw UnifiedFailure(message:"busy")}
-        guard var binding=active else {return}
         syncBusy=true; defer{syncBusy=false}
         let manager = try getManager()
+        if var binding=activeXeno {
+            let data=try await runtime.xenoExport(binding)
+            guard !data.isEmpty else{return}
+            let digest=SmartSaveManager.sha256(data)
+            if digest==binding.acceptedSHA {return}
+            guard let current=try await manager.slots(in:binding.archive).first(where:{$0.relativePath==binding.path}) else {
+                throw UnifiedFailure(message:"تعذّر العثور على مسار التخزينة المحدد.")
+            }
+            if digest==current.sha256 {
+                binding.revision=current.revision;binding.acceptedSHA=digest;try persistXeno(binding);return
+            }
+            guard current.revision==binding.revision,current.sha256==binding.acceptedSHA else {
+                throw UnifiedFailure(message:"تغيّرت مراجعة التخزينة منذ فتح المحرر؛ لم يُستبدل أي ملف.")
+            }
+            let updated=try await manager.replace(current,data:data)
+            guard let newSlot=updated.slots.first(where:{$0.relativePath==binding.path}) else {
+                throw UnifiedFailure(message:"تعذّر التحقق من نتيجة المحرر.")
+            }
+            binding.revision=newSlot.revision;binding.acceptedSHA=digest;try persistXeno(binding)
+            if showStatus {message="تم التحقق والحفظ في نفس التخزينة. بقية الملفات محفوظة."}
+            await reload();return
+        }
+        guard var binding=active else {return}
         let data = try await runtime.export(id:binding.id)
         guard !data.isEmpty else {return}
         let digest=SmartSaveManager.sha256(data)
@@ -223,7 +329,7 @@ private struct ActiveGarage: Codable {
         await reload()
     }
     func sync(showStatus: Bool = true) async {
-        guard active != nil, !busy, !syncBusy else {return}
+        guard (active != nil || activeXeno != nil), !busy, !syncBusy else {return}
         do { try await syncInternal(showStatus:showStatus) }
         catch { if error.localizedDescription != "busy" {message=error.localizedDescription} }
     }
@@ -235,9 +341,10 @@ private struct ActiveGarage: Codable {
             if let value=active, value.archive==slot.archiveID,value.path==slot.relativePath {
                 try await runtime.start();editorURL=try runtime.bootstrap();showEditor=true;return
             }
-            if active != nil {
+            if active != nil || activeXeno != nil {
                 try await syncInternal(showStatus:true)
             }
+            if activeXeno != nil {try await runtime.xenoClose();try persistXeno(nil)}
             try await runtime.close()
             try persist(nil)
             let file=try await manager.workingFile(for:slot)
@@ -251,30 +358,62 @@ private struct ActiveGarage: Codable {
             editorURL=try runtime.bootstrap();showEditor=true;message=""
         } catch {message=error.localizedDescription}
     }
+    func editWithMazen(_ slot:SmartSaveSlot) async {
+        guard !busy,slot.supported,slot.name.hasPrefix("SARC") else{return}
+        busy=true;defer{busy=false}
+        do {
+            let manager=try getManager()
+            if let value=activeXeno,value.archive==slot.archiveID,value.path==slot.relativePath {
+                editorURL=try await runtime.xenoBootstrap();showEditor=true;return
+            }
+            if active != nil || activeXeno != nil {try await syncInternal(showStatus:true)}
+            if active != nil {try await runtime.close();try persist(nil)}
+            if activeXeno != nil {try await runtime.xenoClose();try persistXeno(nil)}
+            let file=try await manager.workingFile(for:slot)
+            let bytes=try await Task.detached(priority:.utility){try Data(contentsOf:file)}.value
+            try await manager.discardWorkingFile(file)
+            let binding=ActiveXeno(id:UUID(),archive:slot.archiveID,path:slot.relativePath,
+                                   revision:slot.revision,acceptedSHA:slot.sha256)
+            try persistXeno(binding)
+            do {try await runtime.xenoOpen(binding,name:slot.name,bytes:bytes)}
+            catch {try persistXeno(nil);throw error}
+            editorURL=try await runtime.xenoBootstrap();showEditor=true;message=""
+        } catch {message=error.localizedDescription}
+    }
     func standalone() async {
         guard !busy else{return};busy=true;defer{busy=false}
         do {
             _ = try getManager()
-            if active != nil {try await syncInternal(showStatus:true);try await runtime.close();try persist(nil)}
+            if active != nil || activeXeno != nil {
+                try await syncInternal(showStatus:true)
+                if active != nil {try await runtime.close();try persist(nil)}
+                if activeXeno != nil {try await runtime.xenoClose();try persistXeno(nil)}
+            }
             try await runtime.start();editorURL=try runtime.bootstrap();showEditor=true
         } catch {message=error.localizedDescription}
     }
     func resumeEditor() async {
         guard !busy else{return};busy=true;defer{busy=false}
-        do { _ = try getManager(); try await runtime.start();editorURL=try runtime.bootstrap();showEditor=true }
+        do {
+            _ = try getManager()
+            if activeXeno != nil {editorURL=try await runtime.xenoBootstrap()}
+            else {try await runtime.start();editorURL=try runtime.bootstrap()}
+            showEditor=true
+        }
         catch {message=error.localizedDescription}
     }
     func closeEditor() async {
         guard !busy,!syncBusy else{return};busy=true;defer{busy=false}
         do {
-            if active != nil {
+            if active != nil || activeXeno != nil {
                 do {try await syncInternal(showStatus:true)}
                 catch where error.localizedDescription=="selection_changed" {
                     // The web editor closed/switched independently. Never write its result to the old archive.
                     message="أُغلق الربط السابق؛ بقيت نسخة التخزين الأصلية محفوظة."
                 }
             }
-            try await runtime.close();try persist(nil)
+            if activeXeno != nil {try await runtime.xenoClose();try persistXeno(nil)}
+            else {try await runtime.close();try persist(nil)}
             showEditor=false
         } catch {message=error.localizedDescription}
     }
@@ -299,13 +438,13 @@ private struct ActiveGarage: Codable {
         busy=true;defer{busy=false}
         _ = try getManager()
         var warning:String?
-        if let binding=active,selected.contains(where:{$0.id==binding.archive}) {
+        if let bindingArchive=activeXeno?.archive ?? active?.archive,selected.contains(where:{$0.id==bindingArchive}) {
             do {try await syncInternal(showStatus:true)}
             catch where error.localizedDescription=="selection_changed" {
                 // The editor may have been closed using its own Close file action.
                 // Never associate another save with the old archive. Explicitly
                 // review the last successfully committed revision before queueing.
-                try persist(nil)
+                if activeXeno != nil {try persistXeno(nil)} else {try persist(nil)}
                 warning="انغلق المحرر أو تغيّر الملف المفتوح. سيتم تجهيز آخر نسخة مؤكدة الحفظ في تخزيناتي فقط. راجع عدد الملفات المعدلة قبل المتابعة."
             }
         }
@@ -328,12 +467,16 @@ private struct ActiveGarage: Codable {
     func removeFromLibrary(_ archive:SmartSaveArchive) async {
         guard !busy else{return};busy=true;defer{busy=false}
         do {
-            if active?.archive==archive.id {
-                do {try await syncInternal(showStatus:true);try await runtime.close()}
+            if activeXeno?.archive==archive.id || active?.archive==archive.id {
+                do {
+                    try await syncInternal(showStatus:true)
+                    if activeXeno != nil {try await runtime.xenoClose();try persistXeno(nil)}
+                    else {try await runtime.close();try persist(nil)}
+                }
                 catch where error.localizedDescription=="selection_changed" {
                     // Do not close a different independently opened save.
                 }
-                try persist(nil);showEditor=false
+                showEditor=false
             }
             try await getManager().moveToTrash(archive.id)
             message="نُقلت إلى سلة المحذوفات. لم تُحذف الملفات الأصلية أو النسخ الاحتياطية."
@@ -358,7 +501,7 @@ private struct ActiveGarage: Codable {
         guard !busy else{return nil};busy=true;defer{busy=false}
         do {
             _ = try getManager()
-            if active?.archive==archive.id {try await syncInternal(showStatus:true)}
+            if activeXeno?.archive==archive.id || active?.archive==archive.id {try await syncInternal(showStatus:true)}
             let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
             try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
             let file=dir.appendingPathComponent("MAZEN-\(archive.id.uuidString.prefix(8)).zip")
@@ -407,7 +550,44 @@ private struct ActiveGarage: Codable {
             }
             guard let edited=archives.first(where:{$0.id==archive.id}),edited.changedPaths==["SARC0007"],
                   edited.slots.first?.sha256 != slot.sha256 else {throw UnifiedFailure(message:"manager commit not visible")}
-            try Data("PASS: native import, editor HTTP, actual patch, automatic manager commit".utf8).write(to:marker,options:.atomic)
+            try await closeEditor()
+            guard let xenoFixture=Bundle.main.resourceURL?.appendingPathComponent("XenoFixture.zip"),
+                  FileManager.default.fileExists(atPath:xenoFixture.path) else {throw UnifiedFailure(message:"Xeno fixture missing")}
+            await importURLs([xenoFixture]);importNotice=nil
+            guard let xenoArchive=archives.first(where:{$0.name=="XenoFixture.zip"}),xenoArchive.fileCount==2,
+                  let xenoSlot=xenoArchive.slots.first(where:{$0.name=="SARC0007"}) else {throw UnifiedFailure(message:"Xeno archive import failed")}
+            await editWithMazen(xenoSlot)
+            guard showEditor else {throw UnifiedFailure(message:"MAZEN editor open failed: "+message)}
+            let (xenoStateData,_)=try await runtime.xenoRequest("/api/state")
+            guard let xenoState=try JSONSerialization.jsonObject(with:xenoStateData) as? [String:Any],
+                  let xenoLib=xenoState["libedit"] as? [String:Any],
+                  let xenoRows=xenoLib["items"] as? [[String:Any]],
+                  let xenoCash=xenoRows.first(where:{$0["kind"] as? String=="cash"}),
+                  let xenoInv=xenoCash["inv"],let xenoIdx=xenoCash["idx"],let xenoValue=xenoCash["value"] as? Int else {
+                throw UnifiedFailure(message:"MAZEN editor state missing")
+            }
+            var xenoChange:[String:Any] = ["inv":xenoInv,"idx":xenoIdx,"value":xenoValue,"newValue":xenoValue+1]
+            if let src=xenoCash["src"] {xenoChange["src"]=src}
+            let xenoPatch=try JSONSerialization.data(withJSONObject:["slot":"LIBRARY","libMode":"overwrite","changes":[xenoChange]])
+            _ = try await runtime.xenoRequest("/api/patch",body:xenoPatch)
+            var xenoDone=false
+            for _ in 0..<240 {
+                try await Task.sleep(for:.milliseconds(250))
+                let (data,_)=try await runtime.xenoRequest("/api/state")
+                if let object=try JSONSerialization.jsonObject(with:data) as? [String:Any],
+                   let job=object["job"] as? [String:Any],let status=job["status"] as? String,status != "running" {
+                    guard status=="done" else {throw UnifiedFailure(message:"MAZEN editor patch failed")}
+                    xenoDone=true;break
+                }
+            }
+            guard xenoDone else {throw UnifiedFailure(message:"MAZEN editor patch timed out")}
+            await closeEditor()
+            let xenoEdited=try await getManager().validateArchive(xenoArchive.id)
+            guard xenoEdited.fileCount==2,xenoEdited.changedPaths==[xenoSlot.relativePath],
+                  xenoEdited.slots.first(where:{$0.relativePath==xenoSlot.relativePath})?.sha256 != xenoSlot.sha256 else {
+                throw UnifiedFailure(message:"MAZEN result or companion integrity check failed")
+            }
+            try Data("PASS: both editors, isolated SARC0007 patch, matching archive revision and unchanged companion".utf8).write(to:marker,options:.atomic)
         } catch {
             try? Data(("FAIL: "+error.localizedDescription).utf8).write(to:marker,options:.atomic)
         }
@@ -580,6 +760,7 @@ private struct UnifiedDocumentPicker:UIViewControllerRepresentable {
     @State private var doctorReport:SmartSaveDoctorReport?
     @State private var doctorRunning=false
     @State private var doctorError:String?
+    @State private var pendingEditorSlot:SmartSaveSlot?
     @State private var picker:UnifiedImportMode?
     private struct PendingImport {let urls:[URL];let scoped:[URL]}
     @State private var pendingImport:PendingImport?
@@ -728,7 +909,7 @@ private struct UnifiedDocumentPicker:UIViewControllerRepresentable {
                 Section {
                     Text("\(archive.fileCount) files • r\(archive.revision) • \(archive.changedPaths.count) changed").font(.caption).foregroundStyle(.secondary)
                     ForEach(archive.slots) {slot in
-                        Button {Task{await library.edit(slot)}} label:{
+                        Button {pendingEditorSlot=slot} label:{
                             VStack(alignment:.leading,spacing:5) {
                                 Label(slot.name,systemImage:slot.changed ? "checkmark.seal.fill" : "doc.text")
                                     .font(.headline)
@@ -765,6 +946,11 @@ private struct UnifiedDocumentPicker:UIViewControllerRepresentable {
         .disabled(library.busy)
         }
         .navigationTitle(l("تخزيناتي","My saves"))
+        .confirmationDialog(l("اختر المحرر لهذه التخزينة","Choose an editor for this save"),isPresented:Binding(get:{pendingEditorSlot != nil},set:{if !$0 {pendingEditorSlot=nil}}),titleVisibility:.visible,presenting:pendingEditorSlot) { slot in
+            Button("Save Garage") {pendingEditorSlot=nil;Task{await library.edit(slot)}}
+            Button(l("محرر MAZEN","MAZEN editor")) {pendingEditorSlot=nil;Task{await library.editWithMazen(slot)}}
+            Button(l("إلغاء","Cancel"),role:.cancel) {pendingEditorSlot=nil}
+        } message:{slot in Text(slot.name+" • "+slot.relativePath)}
         .sheet(item:$picker,onDismiss:importAfterDismissal) { mode in
             if mode == .local {
                 LocalSaveZIPPicker(operation:.encrypt,onPick:{urls in finishPick(urls)},onCancel:{picker=nil})
@@ -917,7 +1103,7 @@ private struct UnifiedDocumentPicker:UIViewControllerRepresentable {
                 HStack {
                     Button {library.showEditor=false} label:{Image(systemName:"chevron.backward").padding(8)}.accessibilityLabel(l("الرجوع دون الإغلاق","Back without closing"))
                     Spacer()
-                    Text("Save Garage").font(.headline)
+                    Text(library.activeEditorTitle).font(.headline)
                     Spacer()
                     Button {Task{await library.closeEditor()}} label:{Image(systemName:"xmark.circle").padding(8)}.accessibilityLabel(l("إغلاق التخزينة","Close save"))
                 }.padding(.horizontal,8)
