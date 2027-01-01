@@ -30,12 +30,26 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="mazen-xeno-test-") as temporary:
         root = Path(temporary)
         ready = root / "ready.json"
-        thread = threading.Thread(target=service.start, args=(str(root / "data/xeno-editor"), token, str(ready)), daemon=True)
+        startup_error: list[str] = []
+
+        def start_service():
+            try:
+                service.start(str(root / "data/xeno-editor"), token, str(ready))
+            except BaseException as error:
+                startup_error.append(f"{type(error).__name__}: {error}")
+
+        thread = threading.Thread(target=start_service, daemon=True)
         thread.start()
-        deadline = time.monotonic() + 15
+        # First import of the full namespaced editor is slower on hosted macOS
+        # runners than Linux; readiness still has a bounded deadline.
+        deadline = time.monotonic() + 60
         while time.monotonic() < deadline and not ready.is_file():
+            if startup_error:
+                raise AssertionError("service startup failed: " + startup_error[0])
+            if not thread.is_alive():
+                break
             time.sleep(.05)
-        assert ready.is_file(), "service did not become ready"
+        assert ready.is_file(), "service did not become ready" + (f": {startup_error[0]}" if startup_error else " (startup thread still running)")
         port = json.loads(ready.read_text())["port"]
         base = f"http://127.0.0.1:{port}"
 
