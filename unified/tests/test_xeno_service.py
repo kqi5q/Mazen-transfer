@@ -114,9 +114,9 @@ def main() -> int:
         else:
             raise AssertionError("patch job timed out")
 
-        docs = active_root / "Documents/GTA VI Saves"
+        docs = (active_root / "Documents/GTA VI Saves").resolve()
         output_file = Path(app.STATE["libedit"]["dir"]) / "SARC0007"
-        assert output_file.is_file() and output_file.is_relative_to(docs), f"missing isolated new copy: {output_file}"
+        assert output_file.is_file() and output_file.resolve().is_relative_to(docs), f"missing isolated new copy: {output_file} (expected below {docs})"
         output = output_file.read_bytes()
         assert output != original and source_file.read_bytes() == original
         status, data, headers = request("/api/mazen-xeno/export?" + urllib.parse.urlencode({
