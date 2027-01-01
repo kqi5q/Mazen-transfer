@@ -119,7 +119,7 @@ private struct ActiveXeno: Codable {
         }
         return (data,response)
     }
-    func xenoOpen(_ binding:ActiveXeno,name:String,bytes:Data) async throws {
+    fileprivate func xenoOpen(_ binding:ActiveXeno,name:String,bytes:Data) async throws {
         let query=[URLQueryItem(name:"binding",value:binding.id.uuidString),
                    URLQueryItem(name:"archive",value:binding.archive.uuidString),
                    URLQueryItem(name:"path",value:binding.path),
@@ -129,7 +129,7 @@ private struct ActiveXeno: Codable {
         _ = try await xenoRequest("/api/mazen-xeno/open",query:query,body:bytes)
     }
     func xenoClose() async throws {_ = try await xenoRequest("/api/mazen-xeno/close",body:Data("{}".utf8))}
-    func xenoExport(_ binding:ActiveXeno) async throws -> Data {
+    fileprivate func xenoExport(_ binding:ActiveXeno) async throws -> Data {
         let query=[URLQueryItem(name:"id",value:binding.id.uuidString),
                    URLQueryItem(name:"archive",value:binding.archive.uuidString),
                    URLQueryItem(name:"path",value:binding.path),
