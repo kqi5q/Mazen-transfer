@@ -118,15 +118,19 @@ p.write_text(s)
 # document picker is still required; no fixtures are imported by a test hook.
 p=root/'UITests/UnifiedImportUITests.swift'
 s=p.read_text()
-s=replace_once(s,'        let documents=XCUIApplication(bundleIdentifier:"com.apple.DocumentsApp")','''        let documents=XCUIApplication(bundleIdentifier:"com.apple.DocumentsApp")
+start=s.index('    func testSingleSystemPickerImportsZIP()')
+end=s.index('\n    func test',start+1)
+test=s[start:end]
+test=replace_once(test,'        let documents=XCUIApplication(bundleIdentifier:"com.apple.DocumentsApp")','''        let documents=XCUIApplication(bundleIdentifier:"com.apple.DocumentsApp")
         func runningHosts()->[XCUIApplication] {
             [app!,documents].filter { $0.state != .notRunning && $0.state != .unknown }
         }
         let initial=XCTAttachment(screenshot:XCUIScreen.main.screenshot())
         initial.name="Real Files picker immediately after open";initial.lifetime = .keepAlways;add(initial)''')
-assert s.count('[app!,documents]')==4
-s=s.replace('for host in [app!,documents]','for host in runningHosts()')
-s=replace_once(s,'app.debugDescription+"\\nDocuments App:\\n"+documents.debugDescription','app.debugDescription+"\\nDocuments App:\\n"+(runningHosts().contains(where:{$0 === documents}) ? documents.debugDescription : "Not running")')
+assert test.count('[app!,documents]')==4
+test=test.replace('for host in [app!,documents]','for host in runningHosts()')
+test=replace_once(test,'app.debugDescription+"\\nDocuments App:\\n"+documents.debugDescription','app.debugDescription+"\\nDocuments App:\\n"+(runningHosts().contains(where:{$0 === documents}) ? documents.debugDescription : "Not running")')
+s=s[:start]+test+s[end:]
 p.write_text(s)
 assert 'file.tap()' in s and 'dismissNoticeAndCheck("SARC0009")' in s
 print("0.4.35 plans, PPR diagnostics, and active-host XCTest guard applied; no change to auth, limits enforcement or upload safety.")

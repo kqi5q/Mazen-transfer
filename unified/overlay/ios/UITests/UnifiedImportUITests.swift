@@ -120,6 +120,68 @@ final class UnifiedImportUITests:XCTestCase {
         file.tap()
         dismissNoticeAndCheck("SARC0009")
     }
+    func testSystemPickerImportsTwoZIPsInOneSelection() {
+        let button=app.buttons["unified-import-file"]
+        XCTAssertTrue(button.waitForExistence(timeout:20));button.tap()
+        let documents=XCUIApplication(bundleIdentifier:"com.apple.DocumentsApp")
+        func file(_ name:String)->XCUIElement? {
+            let predicate=NSPredicate(format:"label CONTAINS[c] %@",name)
+            for host in [app!,documents] {
+                let matches=host.descendants(matching:.any).matching(predicate).allElementsBoundByIndex
+                if let item=matches.first(where:{$0.exists && $0.isHittable && $0.frame.height>8}) {return item}
+            }
+            return nil
+        }
+        func tapDirectory(_ label:String)->Bool {
+            let predicate=NSPredicate(format:"label ==[c] %@ AND identifier != %@",label,"BackButton")
+            for host in [app!,documents] {
+                for query in [host.cells.matching(predicate),host.buttons.matching(predicate),host.otherElements.matching(predicate)] {
+                    if let item=query.allElementsBoundByIndex.first(where:{$0.exists && $0.isHittable && $0.frame.height>15}) {
+                        item.tap();return true
+                    }
+                }
+            }
+            return false
+        }
+        var enteredImports=false
+        for _ in 0..<14 {
+            if file("ProviderFixture.zip") != nil && file("EncryptFixture.zip") != nil {break}
+            if !enteredImports && tapDirectory("Imports") {enteredImports=true;Thread.sleep(forTimeInterval:0.7);continue}
+            if !enteredImports && tapDirectory("MAZEN-ST") {continue}
+            if !enteredImports && tapDirectory("On My iPhone") {continue}
+            if !enteredImports && tapDirectory("Browse") {continue}
+            if !enteredImports && tapDirectory("Locations") {continue}
+            Thread.sleep(forTimeInterval:0.6)
+        }
+        guard file("ProviderFixture.zip") != nil && file("EncryptFixture.zip") != nil else {
+            let attachment=XCTAttachment(string:app.debugDescription+"\nDocuments App:\n"+documents.debugDescription)
+            attachment.name="Multiple ZIP picker did not expose both fixtures";attachment.lifetime = .keepAlways;add(attachment)
+            XCTFail("Files picker must expose both ZIPs under On My iPhone > MAZEN-ST > Imports")
+            return
+        }
+        let select=documents.buttons["Select"]
+        if select.exists && select.isHittable {select.tap()}
+        else if app.buttons["Select"].exists && app.buttons["Select"].isHittable {app.buttons["Select"].tap()}
+        guard let first=file("ProviderFixture.zip"),let second=file("EncryptFixture.zip") else {XCTFail("Both ZIP rows must remain visible for selection");return}
+        first.tap();second.tap()
+        let openPredicate=NSPredicate(format:"label ==[c] %@ OR label ==[c] %@ OR label ==[c] %@","Open","Add","Choose")
+        var open:XCUIElement?
+        for host in [app!,documents] {
+            open=host.buttons.matching(openPredicate).allElementsBoundByIndex.first(where:{$0.exists && $0.isHittable && $0.isEnabled})
+            if open != nil {break}
+        }
+        guard let open else {
+            let attachment=XCTAttachment(string:app.debugDescription+"\nDocuments App:\n"+documents.debugDescription)
+            attachment.name="Files multi-select confirmation missing";attachment.lifetime = .keepAlways;add(attachment)
+            XCTFail("After selecting both ZIPs, the Files picker must expose an enabled Open/Add action")
+            return
+        }
+        open.tap()
+        dismissNoticeAndCheck("SARC0009")
+        let secondImported=app.buttons["unified-slot-SARC0004"]
+        scrollTo(secondImported)
+        XCTAssertTrue(secondImported.waitForExistence(timeout:15),"The second selected ZIP must also be imported")
+    }
     func testTransferToNativeEncryptionQueueAndTrashRestore() {
         let local=app.buttons["unified-import-local"]
         XCTAssertTrue(local.waitForExistence(timeout:20));local.tap()

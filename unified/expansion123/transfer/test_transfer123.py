@@ -15,4 +15,17 @@ assert 'NWPathMonitor()' in (app/'MazenTransferGuide.swift').read_text()
 assert 'NSFaceIDUsageDescription:' in (root/'project.yml').read_text()
 assert 'transferOutcome="uploadStopped"' in source
 assert 'transferOutcome="downloadStopped"' in source
-print("12 transfer source integration checks passed")
+project=(root/'project.yml').read_text()
+activity=(app/'MazenLiveActivityManager.swift').read_text()
+widget=(root/'LiveActivityExtension/MazenTransferLiveActivityWidget.swift').read_text()
+extension_info=(root/'LiveActivityExtension/Info.plist').read_text()
+assert 'NSSupportsLiveActivities: true' in project
+assert 'target: MazenLiveActivity' in project and 'com.apple.widgetkit-extension' in project
+assert 'Activity.request(' in activity and 'activity.update(' in activity and 'activity.end(' in activity
+assert 'String(value.prefix(80))' not in activity and 'Transfer in progress' in activity
+assert 'func finish(success: Bool, progress:' in activity
+assert 'ActivityConfiguration(for: MazenTransferAttributes.self)' in widget and 'DynamicIsland {' in widget
+assert 'com.apple.widgetkit-extension' in extension_info
+worker_tests=(root/'Tests/GarlicCoreTests/WorkerTests.swift').read_text()
+assert 'XCTAssertEqual(initBody["filename"] as? String,"save.zip")' in worker_tests
+print("21 transfer source integration checks passed, including ZIP suffix, privacy-safe ActivityKit and its extension plist")
