@@ -45,16 +45,10 @@ rep('        .tint(accent)\n        .onChange(of:tab)','''        // A TabView c
         .onChange(of:tab)''')
 rep('                if usesEBT {\n                    EBTBrand(logo:model.activeSkin?.mascot)','''                if let mascot=studio.activeTheme {
                     Button {openSettings(.studio)} label:{
-                        HStack(spacing:16) {
-                            VStack(alignment:.leading,spacing:6) {
-                                Text("MAZEN ST").font(.system(.largeTitle,design:.rounded).weight(.bold)).foregroundStyle(.primary)
-                                Text("STUDIO  /  "+mascot.name.uppercased()).font(.caption.weight(.semibold)).tracking(2).foregroundStyle(accent)
-                                Text(mazenExtrasArabic ? "مساحتك الخاصة للتخزينات" : "Your personal save workspace").font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength:0)
-                            Image(mascot.preview).resizable().scaledToFit().frame(width:76,height:76)
-                                .clipShape(RoundedRectangle(cornerRadius:18))
-                                .accessibilityHidden(true)
+                        VStack(alignment:.leading,spacing:6) {
+                            Text("MAZEN ST").font(.system(.largeTitle,design:.rounded).weight(.bold)).foregroundStyle(.primary)
+                            Text("STUDIO  /  "+mascot.name.uppercased()).font(.caption.weight(.semibold)).tracking(2).foregroundStyle(accent)
+                            Text(mazenExtrasArabic ? "مساحتك الخاصة للتخزينات" : "Your personal save workspace").font(.caption).foregroundStyle(.secondary)
                         }.padding(15).frame(maxWidth:.infinity,alignment:.leading)
                         .background(RoundedRectangle(cornerRadius:24).fill(surface))
                         .overlay(RoundedRectangle(cornerRadius:24).strokeBorder(accent.opacity(0.28),lineWidth:1))

@@ -144,25 +144,21 @@ jobs:
           APP=$(find build-device/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d -print -quit)
           ENGINE=$(find "$GITHUB_WORKSPACE/garage-source/ios_port/derived-device/Build/Products/Release-iphoneos" -maxdepth 1 -name '*.app' -type d -print -quit)
           bash "$GITHUB_WORKSPACE/unified/tools/copy_runtime.sh" "$ENGINE" "$APP"
-          ACTIVITY="$APP/PlugIns/MazenLiveActivity.appex"
-          test -d "$ACTIVITY"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :NSSupportsLiveActivities' "$APP/Info.plist")" = "true"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$ACTIVITY/Info.plist")" = "com.apple.widgetkit-extension"
           EXEC=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$APP/Info.plist")
           test "$(xcrun lipo -archs "$APP/$EXEC")" = "arm64"
           python "$GITHUB_WORKSPACE/unified/studio127/verify_icons.py" "$APP"
           test "$(xcrun lipo -archs "$APP/Frameworks/Python.framework/Python")" = "arm64"
           mkdir -p Payload
           ditto "$APP" "Payload/$(basename "$APP")"
-          ditto -c -k --keepParent Payload MAZEN-ST-Experimental-Beta-128.ipa
-          unzip -tq MAZEN-ST-Experimental-Beta-128.ipa
-          shasum -a 256 MAZEN-ST-Experimental-Beta-128.ipa > MAZEN-ST-Experimental-Beta-128.sha256
+          ditto -c -k --keepParent Payload MAZEN-ST-Experimental-Beta-129.ipa
+          unzip -tq MAZEN-ST-Experimental-Beta-129.ipa
+          shasum -a 256 MAZEN-ST-Experimental-Beta-129.ipa > MAZEN-ST-Experimental-Beta-129.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: MAZEN-ST-Experimental-Beta-128
+          name: MAZEN-ST-Experimental-Beta-129
           path: |
-            source/GarlicTransfer-main/ios/MAZEN-ST-Experimental-Beta-128.ipa
-            source/GarlicTransfer-main/ios/MAZEN-ST-Experimental-Beta-128.sha256
+            source/GarlicTransfer-main/ios/MAZEN-ST-Experimental-Beta-129.ipa
+            source/GarlicTransfer-main/ios/MAZEN-ST-Experimental-Beta-129.sha256
           if-no-files-found: error
       - name: Launch unified app on iPhone simulator and verify editor commit
         working-directory: source/GarlicTransfer-main/ios
@@ -214,31 +210,6 @@ jobs:
           xcrun simctl terminate "$UDID" "$BUNDLE" || true
           xcrun simctl uninstall "$UDID" "$BUNDLE"
           xcrun simctl install "$UDID" "$APP"
-      - name: Exercise ActivityKit request, update and end on simulator
-        working-directory: source/GarlicTransfer-main/ios
-        timeout-minutes: 5
-        run: |
-          set -euo pipefail
-          UDID=$(xcrun simctl list devices booted -j | python -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in d for x in d[k] if x["name"].startswith("iPhone") and x["state"]=="Booted"))')
-          BUNDLE=dev.mazenst.ios.unifiedpreview
-          CONTAINER=$(xcrun simctl get_app_container "$UDID" "$BUNDLE" data)
-          MARKER="$CONTAINER/Documents/mazen-live-activity-smoke.txt"
-          xcrun simctl launch --stdout="$PWD/simulator-report/live-activity-stdout.log" --stderr="$PWD/simulator-report/live-activity-stderr.log" "$UDID" "$BUNDLE" --mazen-live-activity-smoke
-          for i in $(seq 1 45); do
-            if [ -f "$MARKER" ]; then break; fi
-            sleep 1
-          done
-          if [ -f "$MARKER" ]; then cat "$MARKER" | tee simulator-report/live-activity-result.txt; fi
-          test -f "$MARKER"
-          if grep -q '^PASS:' "$MARKER"; then
-            echo "ActivityKit lifecycle passed on simulator"
-          elif grep -q '^SKIP:' "$MARKER"; then
-            echo "Simulator runtime disabled Live Activities; compile and IPA extension checks still ran"
-          else
-            cat "$MARKER"
-            exit 1
-          fi
-          xcrun simctl terminate "$UDID" "$BUNDLE" || true
       - name: Test studio selection, navigation and restart
         working-directory: source/GarlicTransfer-main/ios
         timeout-minutes: 12
@@ -246,7 +217,7 @@ jobs:
           set -euo pipefail
           UDID=$(xcrun simctl list devices booted -j | python -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in d for x in d[k] if x["name"].startswith("iPhone") and x["state"]=="Booted"))')
           xcodebuild -project GarlicTransferIOS.xcodeproj -scheme GarlicTransferIOS -configuration Debug -destination "id=$UDID" -derivedDataPath build-sim -parallel-testing-enabled NO -only-testing:UnifiedImportUITests/StudioUITests -resultBundlePath "$PWD/simulator-report/studio.xcresult" CODE_SIGNING_ALLOWED=NO test-without-building > simulator-report/studio.log 2>&1 || { tail -100 simulator-report/studio.log; exit 1; }
-      - name: Test local ZIP and single-/multi-file Files picker
+      - name: Test local ZIP and single-file Files picker
         working-directory: source/GarlicTransfer-main/ios
         timeout-minutes: 17
         run: |

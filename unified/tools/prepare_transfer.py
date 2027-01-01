@@ -144,40 +144,9 @@ subprocess.run([sys.executable,str(Path(__file__).resolve().parents[1]/'garlic-u
 
 subprocess.run([sys.executable,str(Path(__file__).resolve().parents[1]/'garlic-upstream-v0435/apply_limits.py'),str(root)],check=True)
 
-# MAZEN-ST beta-only ActivityKit / WidgetKit integration. Keep the extension
-# bundled with this preview app; it is not a separate installable application.
 project=root/'project.yml'
 spec=project.read_text()
-def project_rep(old,new):
-    global spec
-    if spec.count(old)!=1: raise SystemExit('Missing unique Live Activity project anchor: '+old[:90])
-    spec=spec.replace(old,new,1)
-project_rep('        UIBackgroundModes: [processing]', '        UIBackgroundModes: [processing]\n        NSSupportsLiveActivities: true')
-project_rep('      - framework: EmbeddedPython/Python.xcframework\n        embed: true', '      - framework: EmbeddedPython/Python.xcframework\n        embed: true\n      - target: MazenLiveActivity\n        embed: true\n        link: false')
-project_rep('  UnifiedImportUITests:\n    type: bundle.ui-testing', '''  MazenLiveActivity:
-    type: app-extension
-    platform: iOS
-    sources:
-      - path: LiveActivityExtension
-      - path: App/MazenTransferAttributes.swift
-    info:
-      path: LiveActivityExtension/Info.plist
-      properties:
-        NSExtension:
-          NSExtensionPointIdentifier: com.apple.widgetkit-extension
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.mazenst.ios.unifiedpreview.liveactivity
-        PRODUCT_NAME: MazenLiveActivity
-        SWIFT_VERSION: '5.0'
-        APPLICATION_EXTENSION_API_ONLY: YES
-        GENERATE_INFOPLIST_FILE: NO
-        TARGETED_DEVICE_FAMILY: '1,2'
-        SKIP_INSTALL: YES
-        CODE_SIGNING_ALLOWED: NO
-  UnifiedImportUITests:
-    type: bundle.ui-testing'''.replace('\n+','\n'))
-spec=spec.replace('MARKETING_VERSION: 0.5.13','MARKETING_VERSION: 0.5.14').replace('CURRENT_PROJECT_VERSION: 127','CURRENT_PROJECT_VERSION: 128')
+spec=spec.replace('MARKETING_VERSION: 0.5.13','MARKETING_VERSION: 0.5.15').replace('CURRENT_PROJECT_VERSION: 127','CURRENT_PROJECT_VERSION: 129')
 project.write_text(spec)
 
 subprocess.run([sys.executable,str(Path(__file__).resolve().parents[1]/'studio127/apply.py'),str(root)],check=True)
