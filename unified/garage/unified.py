@@ -5,7 +5,6 @@ import os
 import re
 import secrets
 import sys
-import threading
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 
@@ -28,21 +27,6 @@ def run():
     app.DATA.mkdir(parents=True, exist_ok=True)
     app.load_signin()
     app.keep_limits()
-    # The licensed libedit code runs in a namespaced package with its own
-    # storage root, loopback port, readiness marker, and native bridge token.
-    # Save Garage keeps its existing `app`, `money`, and service contract.
-    try:
-        from .xeno_service import start as start_xeno
-        xeno_data = data / 'xeno-editor'
-        xeno_ready = data / 'xeno-ready.json'
-        xeno_ready.unlink(missing_ok=True)
-        xeno_token = os.environ['MAZEN_XENO_TOKEN']
-        threading.Thread(target=start_xeno,
-            args=(str(xeno_data), xeno_token, str(xeno_ready)),
-            name='mazen-xeno-loopback', daemon=True).start()
-    except Exception:
-        # An unavailable second editor must not take down Save Garage.
-        pass
     from garagemobile.local_resume import LocalResume
     resume = LocalResume(app)
     binding = {}

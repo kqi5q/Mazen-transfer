@@ -10,7 +10,7 @@ static BOOL addPath(PyConfig *config, NSString *path) {
     PyMem_RawFree(wide);
     return !PyStatus_Exception(status);
 }
-void MazenGarageRun(NSString *dataDirectory, NSString *token, NSString *xenoToken) {
+void MazenGarageRun(NSString *dataDirectory, NSString *token) {
     @autoreleasepool {
         signal(SIGPIPE, SIG_IGN);
         NSString *resources = NSBundle.mainBundle.resourcePath;
@@ -19,7 +19,6 @@ void MazenGarageRun(NSString *dataDirectory, NSString *token, NSString *xenoToke
         setenv("LANG", [NSString stringWithFormat:@"%@.UTF-8",NSLocale.currentLocale.localeIdentifier].UTF8String,1);
         setenv("MAZEN_GARAGE_DATA",dataDirectory.UTF8String,1);
         setenv("MAZEN_GARAGE_TOKEN",token.UTF8String,1);
-        setenv("MAZEN_XENO_TOKEN",xenoToken.UTF8String,1);
         PyPreConfig pre;
         PyPreConfig_InitIsolatedConfig(&pre);
         pre.utf8_mode=1; pre.configure_locale=1;

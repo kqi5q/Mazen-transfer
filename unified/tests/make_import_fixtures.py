@@ -9,11 +9,6 @@ for filename,slot in [('ImportFixture.zip','SARC0008'),('ProviderFixture.zip','S
             z.writestr(f'companions/file{i:02}.bin',bytes([i])*64)
     with zipfile.ZipFile(root/filename) as z:
         assert len(z.infolist())==33 and z.testzip() is None
-with zipfile.ZipFile(root/'XenoFixture.zip','w',zipfile.ZIP_DEFLATED) as z:
-    z.writestr('sdimg_SAVEDATASARC0007/SARC0007',raw)
-    z.writestr('companions/untouched.bin',b'Xeno companion must stay byte-for-byte unchanged')
-with zipfile.ZipFile(root/'XenoFixture.zip') as z:
-    assert len(z.infolist())==2 and z.testzip() is None
 # Structurally valid synthetic ownership metadata (NOT a real account or save).
 # Actual encryption is intentionally not sent to any service in CI.
 import struct

@@ -49,7 +49,6 @@ for name in ('engine','ui','vendor','assets'):
 for name in ('LICENSE','NOTICE','CREDITS.md'):
     shutil.copy2(official/name,target/name)
 shutil.copy2(base/'garage/unified.py',target.parent/'unified.py')
-shutil.copy2(base/'garage/xeno_service.py',target.parent/'xeno_service.py')
 subprocess.run([sys.executable,str(base/'tools/stage_copy_feature.py'),'bridge',str(target.parent)],check=True)
 print('Staged Save Garage 1.70.0 with preserved Smart Outfit, Smart Garage, Smart Max, native copy and balanced iOS layout.')
 
