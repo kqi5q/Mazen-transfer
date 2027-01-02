@@ -1,12 +1,104 @@
-<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MAZEN ST — تثبيت</title>
-<style>body{margin:0;font-family:-apple-system,system-ui;background:#0b1220;color:#fff;display:flex;min-height:100vh;align-items:center;justify-content:center}
-.card{text-align:center;padding:32px 24px;max-width:420px}.icon{width:110px;height:110px;border-radius:26px;background:linear-gradient(145deg,#0ea5e9,#22d3ee);display:flex;align-items:center;justify-content:center;font-size:56px;font-weight:800;margin:0 auto 18px;color:#06202e}
-h1{margin:0 0 6px;font-size:34px}p{color:#a8b6c8;line-height:1.7}.ver{color:#67e8f9;font-weight:700}
-a.btn{display:block;margin:26px auto 10px;background:#22d3ee;color:#04222e;text-decoration:none;font-size:21px;font-weight:800;padding:16px 28px;border-radius:16px}
-small{color:#7d8da3;line-height:1.7;display:block;margin-top:16px}</style></head>
-<body><div class="card"><div class="icon">M</div><h1>MAZEN ST</h1>
-<p>تحميل تخزينات PS5</p><p class="ver">الإصدار 0.5.13 (127)</p>
-<a class="btn" href="itms-services://?action=download-manifest&url=https%3A%2F%2Fkqi5q.github.io%2FMazen-transfer%2Fmanifest.plist">تثبيت التطبيق</a>
-<small>افتح هذه الصفحة من Safari على الآيفون ثم اضغط تثبيت. إذا ظهرت رسالة مطور غير موثوق، روح الإعدادات ← عام ← VPN وإدارة الجهاز ووثّق المطور. التثبيت يعتمد على صلاحية توقيع ملف IPA.</small>
-</div></body></html>
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b1b2a">
+  <meta name="description" content="بوابة MAZEN ST لتحميل تخزينات PS5. التثبيت عبر Safari يتاح بعد التحقق من ملف التوزيع والتوقيع.">
+  <meta property="og:title" content="MAZEN ST — بوابة التثبيت">
+  <meta property="og:description" content="تحميل تخزينات PS5 — الإصدار 0.5.13">
+  <meta property="og:type" content="website">
+  <title>MAZEN ST — بوابة التثبيت</title>
+  <link rel="icon" type="image/png" href="assets/images/icon.png">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="ambient ambient-one" aria-hidden="true"></div>
+  <div class="ambient ambient-two" aria-hidden="true"></div>
+
+  <header class="site-header shell">
+    <a class="brand" href="#top" aria-label="MAZEN ST، بداية الصفحة">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 48 48" role="img">
+          <path d="M10 35V13l14 15 14-15v22" />
+          <circle cx="38" cy="38" r="3" />
+        </svg>
+      </span>
+      <span class="brand-copy"><strong>MAZEN ST</strong><small>بوابة التثبيت</small></span>
+    </a>
+    <a class="header-link" href="#steps">طريقة التثبيت <span aria-hidden="true">↙</span></a>
+  </header>
+
+  <main id="top" class="shell">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <div class="eyebrow"><span class="eyebrow-dot"></span> بوابة iOS · الإصدار 0.5.13</div>
+        <h1 id="hero-title">تخزينات PS5،<br><span>معك على MAZEN ST.</span></h1>
+        <p class="hero-lede">بوابة التثبيت الرسمية للتطبيق. افتحها من Safari على iPhone وتابع حالة جاهزية النسخة قبل التثبيت.</p>
+
+        <div class="status-card" id="install-section" aria-live="polite">
+          <span class="status-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 8v5m0 3h.01M10.3 3.9 2.7 17.2A2 2 0 0 0 4.4 20h15.2a2 2 0 0 0 1.7-2.8L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg></span>
+          <div class="status-copy">
+            <span class="status-label" id="status-label">حالة التثبيت</span>
+            <strong id="status-title">غير متاح حاليًا</strong>
+            <p id="status-description">لم يكتمل التحقق من ملف التوزيع اللازم لـ OTA. سيظهر زر التثبيت بعد اعتماد ملف مناسب.</p>
+          </div>
+        </div>
+
+        <button class="install-button" id="install-button" type="button" disabled aria-disabled="true">
+          <span class="install-symbol" aria-hidden="true">↓</span>
+          <span>التثبيت غير متاح الآن</span>
+          <span class="button-lock" aria-hidden="true">قيد التحقق</span>
+        </button>
+        <p class="cta-note">للتثبيت اللاسلكي يلزم ملف IPA صالح ونوع توزيع يسمح لجهازك بالتثبيت.</p>
+      </div>
+
+      <aside class="app-panel" aria-label="معلومات التطبيق">
+        <div class="panel-topline"><span>MAZEN ST</span><span class="version-chip">0.5.13</span></div>
+        <div class="app-emblem" aria-hidden="true">
+          <div class="emblem-orbit orbit-one"></div>
+          <div class="emblem-orbit orbit-two"></div>
+          <div class="emblem-core">
+            <svg viewBox="0 0 100 100"><path d="M17 74V26l33 35 33-35v48"/><circle cx="82" cy="79" r="5"/></svg>
+          </div>
+          <span class="emblem-caption">PS5 SAVE TRANSFER</span>
+        </div>
+        <div class="app-panel-footer">
+          <div><span class="micro-label">التطبيق</span><strong>MAZEN ST</strong></div>
+          <span class="panel-indicator"><i></i> iOS</span>
+        </div>
+      </aside>
+    </section>
+
+    <section class="facts" aria-label="تفاصيل التطبيق">
+      <article class="fact-card"><span class="fact-icon" aria-hidden="true">01</span><div><span class="micro-label">الوصف</span><strong>تحميل تخزينات PS5</strong></div></article>
+      <article class="fact-card"><span class="fact-icon" aria-hidden="true">02</span><div><span class="micro-label">الإصدار</span><strong>0.5.13 <small>· build 127</small></strong></div></article>
+      <article class="fact-card fact-bundle"><span class="fact-icon" aria-hidden="true">03</span><div><span class="micro-label">Bundle ID</span><strong dir="ltr">dev.mazenst.ios.unifiedpreview</strong></div></article>
+    </section>
+
+    <section class="steps-section" id="steps" aria-labelledby="steps-title">
+      <div class="section-heading">
+        <div><span class="eyebrow">قبل التثبيت</span><h2 id="steps-title">من Safari إلى التطبيق</h2></div>
+        <p>هذه الخطوات ستصبح قابلة للتنفيذ عند توفر ملف توزيع صالح ومتاح عبر HTTPS.</p>
+      </div>
+      <div class="steps-grid">
+        <article class="step-card"><span class="step-number">01</span><div><h3>افتح الصفحة من iPhone</h3><p>استخدم Safari مباشرة، وليس متصفحًا داخل تطبيق آخر.</p></div></article>
+        <article class="step-card"><span class="step-number">02</span><div><h3>اضغط تثبيت</h3><p>اقبل رسالة iOS بعد أن تصبح النسخة جاهزة وتظهر حالة التوزيع بوضوح.</p></div></article>
+        <article class="step-card"><span class="step-number">03</span><div><h3>تحقق من الثقة</h3><p>لا تثق بملف تعريف أو شهادة إلا إذا كانت الجهة الموقعة معروفة ومصرّحًا بها.</p></div></article>
+      </div>
+    </section>
+
+    <section class="notice" aria-labelledby="notice-title">
+      <div class="notice-mark" aria-hidden="true">i</div>
+      <div><h2 id="notice-title">مهم قبل مشاركة الرابط</h2><p>وجود رابط عام لا يعني أن كل جهاز يستطيع تثبيت التطبيق. ملفات Ad Hoc تقتصر على الأجهزة المسجلة في ملف التوزيع، وتوزيع Enterprise مخصص للاستخدام الداخلي المؤسسي. لن نعرض زر تثبيت فعّالًا قبل التحقق من ذلك.</p></div>
+    </section>
+  </main>
+
+  <footer class="site-footer shell">
+    <span>MAZEN ST <i>·</i> تحميل تخزينات PS5</span>
+    <span>التثبيت عبر Safari يتطلب اتصالًا آمنًا وملف توزيع صالحًا.</span>
+  </footer>
+  <noscript><p class="noscript shell">يلزم تفعيل JavaScript لعرض حالة التثبيت الحالية.</p></noscript>
+</body>
+</html>
